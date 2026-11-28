@@ -295,6 +295,26 @@ class Stick(TempDir):
 
     @unittest.skipUnless(__import__("sortero.gig.onelibrary").gig.onelibrary.available(),
                          "needs sqlcipher3")
+    def test_the_check_never_opens_a_stick_database_in_place(self):
+        # Opened in place on FAT32, macOS left a "._exportLibrary.db" beside it,
+        # after the export had swept those away
+        from sortero.gig import enginelib, onelibrary
+        write_one_library(self.one_library, pdb.read(FIXTURE))
+        write_engine_library(self.stick, pdb.read(FIXTURE))
+        opened = []
+        real_one, real_engine = onelibrary._open, enginelib._connect
+        with mock.patch.object(onelibrary, "_open",
+                               lambda p: opened.append(p) or real_one(p)), \
+             mock.patch.object(enginelib, "_connect",
+                               lambda p: opened.append(p) or real_engine(p)):
+            self.run_check()
+        self.assertTrue(opened)
+        stick = os.path.realpath(self.stick)
+        for p in opened:
+            self.assertFalse(os.path.realpath(p).startswith(stick + os.sep), p)
+
+    @unittest.skipUnless(__import__("sortero.gig.onelibrary").gig.onelibrary.available(),
+                         "needs sqlcipher3")
     def test_a_damaged_onelibrary(self):
         with open(self.one_library, "wb") as fh:
             fh.write(b"\0" * 64)

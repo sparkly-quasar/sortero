@@ -39,7 +39,7 @@ import concurrent.futures, json, os, shutil, time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
-from . import anlz, artwork, devicesql, enginelib, onelibrary, probe, waveform
+from . import anlz, artwork, devicesql, enginelib, mp3start, onelibrary, probe, waveform
 from .backup import TMP, _copy, fat_name, sweep_appledouble
 from .cues import Grid, Mark, location_path, _float
 from .pdb import EXTRA, RELATIVE
@@ -291,7 +291,8 @@ def _engine_audio(t, src, grids, waves):
     samples = (len(pwv7) // 3 * rate // waveform.PER_SECOND if pwv7
                else t.duration * rate)
     return enginelib.Audio(rate, samples, grids,
-                           enginelib.overview(rate, samples, pwv7) if pwv7 else b"")
+                           enginelib.overview(rate, samples, pwv7) if pwv7 else b"",
+                           mp3start.rekordbox_lag(src))
 
 
 def _waveform(src, cache):

@@ -31,9 +31,6 @@ DEFAULTS = {
     # the iTunes or Music library XML Gig prep last read playlists from ("" = look
     # where iTunes and Music keep it)
     "gig_itunes_xml": "",
-    # move cues on MP3 copies 25 ms later, for a rekordbox that ignores the
-    # LAME gapless header (see gig/rbxml.py)
-    "gig_mp3_cue_shift": False,
 }
 
 

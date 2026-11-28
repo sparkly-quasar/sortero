@@ -19,21 +19,21 @@ follows rekordbox's own xml_format_list.pdf
 
 Locations are file://localhost URIs. Numbers use a dot, whatever the locale.
 
-A copy converted to MP3 starts 1105 samples later for a decoder that ignores
-the LAME header's gapless information (measured: encoder delay 576 plus
-decoder delay 529, 25.06 ms at 44.1 kHz) and exactly on time for one that
-reads it. Which kind rekordbox is, isn't documented, so the shift is a
-setting (gig_mp3_cue_shift), off until a check in rekordbox says otherwise.
+Times are rekordbox's, as its own XML export has them: on an MP3 rekordbox
+starts 25 or 51 ms later than Mixxx and Mixed In Key do, so their cues and
+grids move by that much (mp3start has the measurements). rekordbox keeps a
+BPM to two decimals, so a grid whose tempo has more is written as several
+TEMPO rows, re-anchored every few bars before it drifts off the beat.
 """
-import os, time, urllib.parse
+import math, os, time, urllib.parse
 import xml.etree.ElementTree as ET
 
-from . import convert, cues
+from . import cues, mp3start
 from ..tagio import Track
 from ..version import __version__
 
 FILE_NAME = "Sortero gig.xml"
-MP3_COPY_DELAY = 1105 / 44100
+DRIFT = 0.001                   # seconds a two-decimal BPM may drift before a new TEMPO
 
 
 def location(path):
@@ -89,7 +89,44 @@ def _track_attrs(track_id, path, info):
     return {k: v for k, v in attrs.items() if v != ""}
 
 
-def build(items, sets, gig_name, finder=None, shift_mp3_copies=False, progress=None):
+def _bar(meter):
+    try:
+        return max(1, int(str(meter).split("/")[0]))
+    except ValueError:
+        return 4
+
+
+def tempo_rows(grids, duration=0):
+    """[cues.Grid] as TEMPO rows: BPM to two decimals, as rekordbox keeps it.
+
+    The first beat moves back (or forward) by whole beats to the first one at or
+    after 0, as rekordbox's own grids start, with its beat of the bar to match.
+    Where rounding the BPM would let the grid slip more than DRIFT by the next
+    stretch or the end, a new row starts on the bar where the exact grid has
+    it, every so many bars."""
+    grids = sorted((g for g in grids if g.bpm > 0), key=lambda g: g.start)
+    rows = []
+    for i, g in enumerate(grids):
+        period, bar = 60.0 / g.bpm, _bar(g.meter)
+        start, beat = g.start, (int(g.beat) - 1) % bar
+        end = grids[i + 1].start if i + 1 < len(grids) else duration
+        if i == 0:
+            back = math.floor(start / period + 1e-9)
+            start, beat = start - back * period, (beat - back) % bar
+        written = round(g.bpm, 2)
+        slip = abs(60.0 / written - period)
+        step = (max(1, int(DRIFT / slip) // bar) * bar
+                if slip > 1e-12 and end - start > DRIFT / slip * period else 0)
+        n = 0
+        while True:
+            rows.append(cues.Grid(start + n * period, written, g.meter, beat + 1))
+            n += step
+            if not step or start + n * period >= end - 1e-6:
+                break
+    return rows
+
+
+def build(items, sets, gig_name, finder=None, progress=None):
     """The XML tree, and how many tracks got cues and grids from where (cues.tally).
 
     `sets` is [(playlist name, [original paths in order])]; `items` the
@@ -115,14 +152,14 @@ def build(items, sets, gig_name, finder=None, shift_mp3_copies=False, progress=N
         el = ET.SubElement(collection, "TRACK", _track_attrs(tid, it.playable, it.info))
         marks = finder.find(it.src) if finder else None
         if marks:
-            is_mp3_copy = (it.status in (convert.CONVERTED, convert.REUSED)
-                           and it.target == convert.MP3)
-            if is_mp3_copy and shift_mp3_copies:
-                marks = marks.shifted(MP3_COPY_DELAY)
+            marks = marks.shifted(
+                mp3start.to_rekordbox(it.src, it.playable, marks.source),
+                mp3start.to_rekordbox(it.src, it.playable, marks.grid_from))
             cues.tally(counts, marks)
             if marks.grids and "AverageBpm" not in el.attrib:
                 el.set("AverageBpm", _num(marks.grids[0].bpm))
-            for g in marks.grids:
+            duration = (it.info.extras.get("duration") or 0) if it.info else 0
+            for g in tempo_rows(marks.grids, duration):
                 ET.SubElement(el, "TEMPO", Inizio=_num(g.start, 3), Bpm=_num(g.bpm),
                               Metro=g.meter, Battito=str(g.beat))
             for m in marks.marks:
@@ -226,6 +263,6 @@ def engine_how_to(xml_path):
         "  6. Come back here and check the stick.",
         "",
         "Engine DJ 5 writes a library that players on Engine OS 4.3.4 or older may",
-        "show without artwork. The 25 ms cue timing setting was worked out for",
-        "rekordbox; Denon doesn't document whether Engine DJ needs it.",
+        "show without artwork. On MP3s the file's times are rekordbox's, as in an",
+        "XML rekordbox exports itself.",
     ]

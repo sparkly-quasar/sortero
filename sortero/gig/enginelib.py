@@ -256,14 +256,14 @@ def beat_grid(grids, rate, samples):
     return [Marker(s * rate, i) for s, i, _ in marks]
 
 
-def pads_and_loops(cues, rate):
+def pads_and_loops(cues, rate, lag=0.0):
     """(eight Pads, eight Loops, main cue in samples, how many cues didn't fit).
 
     rb2engine's policy: a loop goes to a loop slot (hot-cue loops first, by pad,
     then the rest by time) and takes no pad; a hot cue keeps its pad; memory
     cues fill the pads left, in time order. The main cue is the first memory cue."""
     def at(ms):
-        return ms * rate / 1000.0
+        return max(0.0, (ms / 1000.0 - lag) * rate)
     pads, slots, dropped = [None] * PADS, [], 0
     memory = []
     for c in sorted(cues, key=lambda c: c.ms):
@@ -325,6 +325,10 @@ class Audio:
     samples: int                # samples in the whole track (per channel)
     grids: list = field(default_factory=list)       # cues.Grid
     overview: bytes = b""       # overview(), made as each track's waveform comes in
+    # seconds the rekordbox XML's times on this file run behind a gapless decode
+    # (mp3start.rekordbox_lag): taken off the grid and cues, so Engine gets the
+    # times Mixxx and Mixed In Key have, as before the XML moved to rekordbox's
+    lag: float = 0.0
 
 
 @dataclass
@@ -440,7 +444,7 @@ def _fill(tmp, tracks, playlists, audio, art, library_uuid, now):
                  t.artist or None, t.album or None, t.genre or None, t.comment or None,
                  k, max(0, min(5, t.rating)) * 20, None,
                  ext, now, now, built.uuid, ids[t.id]))
-            pads, slots, main, dropped = pads_and_loops(t.cues, a.rate)
+            pads, slots, main, dropped = pads_and_loops(t.cues, a.rate, a.lag)
             if dropped:
                 built.dropped_cues.append((t.title, dropped))
             # The Track insert made this row (a trigger); fill in its blobs.
@@ -449,7 +453,9 @@ def _fill(tmp, tracks, playlists, audio, art, library_uuid, now):
                 "beatData = ?, quickCues = ?, loops = ?, thirdPartySourceId = NULL, "
                 "activeOnLoadLoops = 0 WHERE trackId = ?",
                 (track_data(a.rate, a.samples, k), a.overview or NO_OVERVIEW,
-                 beat_data(a.rate, a.samples, beat_grid(a.grids, a.rate, a.samples)),
+                 beat_data(a.rate, a.samples, beat_grid(
+                     [g.__class__(g.start - a.lag, g.bpm, g.meter, g.beat) for g in a.grids],
+                     a.rate, a.samples)),
                  quick_cues(pads, main), loops(slots), ids[t.id]))
         built.tracks = len(ids)
         titles = _titles(playlists)

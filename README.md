@@ -792,7 +792,7 @@ Settings.
 ## What's new in v0.35.6
 
 v0.35.6 is the free download. Compared with v0.18.0, the free download before
-it, it adds what's below. The current version, **v0.39.0**, is what
+it, it adds what's below. The current version, **v0.40.0**, is what
 [Supporter licence](#supporting-sortero) holders get: a new
 [Set designer](#set-designer) screen that suggests what fits after each track
 in a set, from key, BPM, energy and your own playlists, says why, and puts a
@@ -808,7 +808,11 @@ the answer, and the cue point options move to a window of their own. It can
 also skip the main stick for a folders stick alone, which Pioneer and Denon
 players browse by folder, and offers to format a stick the players can't read
 before anything is copied to it. A stick that passes its check opens *Ready to
-leave* straight away, with **Eject the stick** right there.
+leave* straight away, with **Eject the stick** right there. Gig prep takes
+playlists straight from Navidrome, smart ones included, and puts beat grids on
+the kick in rekordbox. Clean tags finds labels and "Various Artists" in the
+artist tag. Checking a stick no longer leaves macOS's hidden "._" files on it,
+which a stick rekordbox called corrupted had.
 
 **Gig prep**, a new screen: one checklist from your playlists to a USB stick you
 can trust at the venue.

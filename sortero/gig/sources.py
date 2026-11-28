@@ -16,6 +16,8 @@ are always listed. Others are added from Gig prep and remembered:
   * a Mixxx playlist or crate, read straight from Mixxx's library
   * a playlist from the iTunes or Music library XML, smart playlists included,
     found by its persistent ID so a rename doesn't lose it
+  * a Navidrome playlist, smart playlists included, asked of the server each
+    time (gig/navidrome.py)
 
 Each is read again whenever it's used, so a playlist changed in the app that
 made it is picked up. Nothing here ever writes to any of them.
@@ -27,10 +29,11 @@ from dataclasses import dataclass
 
 from .. import playlists, settings
 from ..common import AUDIO_EXTS
+from . import navidrome
 from .cues import location_path
 
 SORTERO, M3U, FOLDER, REKORDBOX, MIXXX = "sortero", "m3u", "folder", "rekordbox", "mixxx"
-ITUNES = "itunes"
+ITUNES, NAVIDROME = "itunes", "navidrome"
 WATCHED, COLLECTION = "watched", "collection"
 # Not searched for playlist files: Sortero's own (listed already) and set-asides
 NOT_SEARCHED = {"_Playlists", "_Quarantine"}
@@ -58,6 +61,7 @@ class Source:
     ref: tuple = ()         # rekordbox: folder names, then the playlist's;
                             # Mixxx: ("playlist" or "crate", id);
                             # iTunes: (persistent ID, then its folder names);
+                            # Navidrome: (playlist ID, "smart" or "");
                             # watched: (the watched folder,)
 
     @property
@@ -79,6 +83,10 @@ class Source:
         if self.kind == ITUNES:
             folders = " › ".join(self.ref[1:])
             return f"iTunes/Music{': ' + folders if folders else ''}"
+        if self.kind == NAVIDROME:
+            smart = len(self.ref) > 1 and self.ref[1] == "smart"
+            host = urllib.parse.urlsplit(self.path).hostname or self.path
+            return f"Navidrome{' smart playlist' if smart else ''} on {host.split('.')[0]}"
         if self.kind == SORTERO:
             return "Sortero"
         return self.path
@@ -306,6 +314,10 @@ def tracks(src, root=None):
             return _mixxx_tracks(src.path, *src.ref)
         if src.kind == ITUNES:
             return _itunes(src.path).tracks(src.ref[0], src.name)
+        if src.kind == NAVIDROME:
+            return _navidrome_tracks(src, root)
+    except navidrome.NavidromeError as e:
+        raise SourceError(str(e)) from e
     except (OSError, ET.ParseError, sqlite3.Error, *PLIST_ERRORS) as e:
         raise SourceError(_why(src, e)) from e
     raise SourceError(f"Sortero doesn't know how to read “{src.name}”.")
@@ -615,3 +627,38 @@ def _mixxx_tracks(db, what, ident):
     finally:
         con.close()
     return [os.path.normpath(r[0]) for r in rows if r[0]]
+
+
+# --------------------------------------------------------------- Navidrome
+def navidrome_sources(url=None):
+    """[(Source, track count)] for every playlist on the saved Navidrome, by name."""
+    try:
+        c = navidrome.client(url)
+        return [(Source(NAVIDROME, c.url, p["name"], (p["id"], "smart" if p["smart"] else "")),
+                 p["songCount"]) for p in c.playlists()]
+    except navidrome.NavidromeError as e:
+        raise SourceError(str(e)) from e
+
+
+def count(src, root=None):
+    """How many tracks a playlist has. For Navidrome that's from the list of
+    playlists, one request for all of them, rather than one each."""
+    if src.kind != NAVIDROME:
+        return len(tracks(src, root))
+    try:
+        for p in navidrome.client(src.path).playlists():
+            if p["id"] == src.ref[0]:
+                return p["songCount"]
+    except navidrome.NavidromeError as e:
+        raise SourceError(str(e)) from e
+    raise SourceError(f"“{src.name}” has been deleted from Navidrome.")
+
+
+def _navidrome_tracks(src, root):
+    found = navidrome.client(src.path).tracks(src.ref[0])
+    if found is None:
+        raise SourceError(f"“{src.name}” has been deleted from Navidrome.")
+    if not root:
+        raise SourceError("Choose your collection folder first: Navidrome's tracks "
+                          "are found in it.")
+    return navidrome.local_paths(found, root)

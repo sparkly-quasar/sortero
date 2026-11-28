@@ -9,12 +9,12 @@ ones in play order, with ↑ and ↓ to move them. Add playlists… and Clear se
 sit in the step's own header. Clearing can be undone, and so can taking a
 playlist off the list.
 """
-import os
+import os, threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from .. import mixxx, paths, settings, ui
-from ..gig import sources
+from ..gig import navidrome, sources
 from .base import APP
 
 # Headings in the playlist list, once there's more than Sortero's own to show
@@ -22,7 +22,8 @@ GROUPS = [(sources.SORTERO, "In your collection"),
           (sources.COLLECTION, "Found in your collection's folders"), (sources.WATCHED, ""),
           (sources.M3U, "Playlist files"),
           (sources.FOLDER, "Folders of tracks"), (sources.REKORDBOX, "From rekordbox"),
-          (sources.MIXXX, "From Mixxx"), (sources.ITUNES, "From iTunes or Music")]
+          (sources.MIXXX, "From Mixxx"), (sources.ITUNES, "From iTunes or Music"),
+          (sources.NAVIDROME, "From Navidrome")]
 TICK, NO_TICK, REMOVE = "☑", "☐", "×"
 # Listed by Sortero itself, so there's nothing to take off the list
 FOUND = {sources.SORTERO, sources.COLLECTION}
@@ -57,6 +58,7 @@ class SetPicker(tk.Frame):
         menu.add_command(label="From a rekordbox XML…", command=self.add_rekordbox)
         menu.add_command(label="From Mixxx…", command=self.add_mixxx)
         menu.add_command(label="From iTunes or Music…", command=self.add_itunes)
+        menu.add_command(label="From Navidrome…", command=self.add_navidrome)
         menu.add_separator()
         self.search_var = tk.BooleanVar(value=sources.searching_collection())
         menu.add_checkbutton(label="Find playlist files anywhere in my collection",
@@ -131,7 +133,7 @@ class SetPicker(tk.Frame):
         self.counts = {}
         for key, src in self.sources.items():
             try:
-                self.counts[key] = len(sources.tracks(src, root))
+                self.counts[key] = sources.count(src, root)
             except sources.SourceError:
                 self.counts[key] = None
         self.chosen = [k for k in self.chosen if k in self.sources]
@@ -257,7 +259,7 @@ class SetPicker(tk.Frame):
         else:
             if self.counts.get(key) is None:
                 try:
-                    self.counts[key] = len(sources.tracks(src, self.app.root_dir.get()))
+                    self.counts[key] = sources.count(src, self.app.root_dir.get())
                 except sources.SourceError as e:
                     messagebox.showwarning(APP, f"Sortero can't read “{src.name}”.\n\n{e}")
                     return
@@ -556,6 +558,39 @@ class SetPicker(tk.Frame):
 
         self.app.task.run(work, done, "Reading the iTunes or Music library")
 
+    def add_navidrome(self, problem=""):
+        """Every playlist on the Navidrome Sortero's connected to; connect first
+        if it isn't, or if the saved login no longer works."""
+        if problem or not navidrome.saved():
+            NavidromeDialog(self, self._navidrome_found, problem)
+            return
+
+        def work(progress, log):
+            try:
+                navidrome.client().playlists(fresh=True)
+                return sources.navidrome_sources()
+            except (navidrome.NavidromeError, sources.SourceError) as e:
+                return e
+
+        def done(res):
+            if isinstance(res, Exception):
+                self.add_navidrome(problem=str(res))
+            else:
+                self._navidrome_found(res)
+
+        self.app.task.run(work, done, "Asking Navidrome for its playlists")
+
+    def _navidrome_found(self, found):
+        if not found:
+            messagebox.showinfo(APP, "Navidrome has no playlists yet.")
+            return
+        url = found[0][0].path
+        PickDialog(self, f"Playlists on Navidrome ({url})", [s for s, _ in found],
+                   {s.key: n for s, n in found},
+                   lambda picked: self._add(
+                       picked, note="They're asked of Navidrome each time, so smart "
+                                    "playlists keep following their rules."))
+
     def _itunes_xml(self):
         """The library XML: the one used last, else where iTunes or Music keeps it,
         else one picked by hand."""
@@ -616,6 +651,8 @@ class PickDialog(tk.Toplevel):
                 where = " › ".join(src.ref[:-1])
             elif src.kind == sources.ITUNES:
                 where = " › ".join(src.ref[1:])
+            elif src.kind == sources.NAVIDROME:
+                where = "Smart playlist" if src.ref[1:] == ("smart",) else "Playlist"
             else:
                 where = "Crate" if src.ref[0] == "crate" else "Playlist"
             already = key in have
@@ -664,3 +701,137 @@ class PickDialog(tk.Toplevel):
         picked = [self.found[k] for k in self.picked]
         self.destroy()
         self.on_add(picked)
+
+
+class NavidromeDialog(tk.Toplevel):
+    """Connect to a Navidrome server: typed in, or found on the Tailscale network.
+    `on_found` gets [(Source, track count)] once it has logged in."""
+
+    def __init__(self, picker, on_found, problem=""):
+        super().__init__(picker)
+        self.title("Connect to Navidrome")
+        self.transient(picker.app)
+        self.picker, self.on_found = picker, on_found
+        d = navidrome.saved() or {}
+        frame = ttk.Frame(self, padding=ui.PAD)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Connect to Navidrome", style="Heading.TLabel").pack(anchor="w")
+        ui.WrapLabel(frame, style="Muted.TLabel",
+                     text="Sortero reads your Navidrome playlists, smart ones included, "
+                          "and finds their tracks in your collection. It never changes "
+                          "anything in Navidrome. Your login is kept in the system's "
+                          "keychain.").pack(fill="x", pady=(2, ui.GAP))
+        grid = ttk.Frame(frame)
+        grid.pack(fill="x")
+        grid.columnconfigure(1, weight=1)
+        self.url = tk.StringVar(value=d.get("url", ""))
+        self.user = tk.StringVar(value=d.get("username", ""))
+        self.password = tk.StringVar(value=d.get("password", ""))
+        ttk.Label(grid, text="Server").grid(row=0, column=0, sticky="w", pady=3)
+        self.url_box = ttk.Combobox(grid, textvariable=self.url, width=40)
+        self.url_box.grid(row=0, column=1, sticky="ew", pady=3, padx=(ui.GAP, 0))
+        self.find_btn = ttk.Button(grid, text="Find on my Tailscale", command=self.find)
+        self.find_btn.grid(row=0, column=2, padx=(ui.GAP, 0))
+        ttk.Label(grid, text="Username").grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(grid, textvariable=self.user).grid(row=1, column=1, sticky="ew", pady=3,
+                                                     padx=(ui.GAP, 0))
+        ttk.Label(grid, text="Password").grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Entry(grid, textvariable=self.password, show="•").grid(
+            row=2, column=1, sticky="ew", pady=3, padx=(ui.GAP, 0))
+        self.status = ui.WrapLabel(frame, style="Muted.TLabel", text=problem)
+        self.status.pack(fill="x", pady=(ui.GAP, 0))
+        row = ttk.Frame(frame)
+        row.pack(side="bottom", fill="x", pady=(ui.GAP, 0))
+        self.connect_btn = ttk.Button(row, text="Connect", default="active",
+                                      command=self.connect)
+        self.connect_btn.pack(side="right")
+        ttk.Button(row, text="Cancel", command=self.destroy).pack(side="right",
+                                                                  padx=(0, ui.GAP))
+        if d:
+            ttk.Button(row, text="Forget this login", command=self.forget).pack(side="left")
+        self.bind("<Return>", lambda e: self.connect())
+        self.geometry("620x330")
+        self.grab_set()
+        if not self.url.get():
+            self.find()
+
+    def _say(self, text):
+        if self.winfo_exists():
+            self.status.configure(text=text)
+
+    def _in_background(self, fn, done):
+        box = {}
+
+        def worker():
+            try:
+                box["result"] = fn()
+            except Exception as e:          # shown, not raised, on the UI thread
+                box["result"] = e
+
+        def poll():
+            if not self.winfo_exists():
+                return
+            if "result" in box:
+                done(box["result"])
+            else:
+                self.after(100, poll)
+
+        threading.Thread(target=worker, daemon=True).start()
+        poll()
+
+    def find(self):
+        self.find_btn.configure(state="disabled")
+        self._say("Looking for Navidrome on your Tailscale network…")
+
+        def done(found):
+            self.find_btn.configure(state="normal")
+            if isinstance(found, Exception):
+                self._say(f"Couldn't look on Tailscale ({found}).")
+            elif found is None:
+                self._say("Tailscale isn't installed or connected on this computer. "
+                          "Type the server's address instead, like http://myserver:4533.")
+            elif not found:
+                self._say("No Navidrome answered on your Tailscale network, on its usual "
+                          f"port {navidrome.PORT}. Type the server's address instead.")
+            else:
+                self.url_box.configure(values=[u for u, _ in found])
+                self.url.set(found[0][0])
+                self._say(f"Found Navidrome {found[0][1]} at {found[0][0]}."
+                          + (f" ({len(found) - 1:,} more in the Server list.)"
+                             if len(found) > 1 else "")
+                          + " Enter your Navidrome username and password.")
+
+        self._in_background(navidrome.find_on_tailscale, done)
+
+    def connect(self):
+        url = navidrome.normal_url(self.url.get())
+        user, password = self.user.get().strip(), self.password.get()
+        if not url or not user:
+            self._say("Enter the server's address and your Navidrome username.")
+            return
+        self.connect_btn.configure(state="disabled")
+        self._say(f"Connecting to {url}…")
+
+        def work():
+            c = navidrome.Client(url, user, password)
+            c.login()
+            c.playlists(fresh=True)
+            navidrome.save(url, user, password)
+            return sources.navidrome_sources(url)
+
+        def done(res):
+            self.connect_btn.configure(state="normal")
+            if isinstance(res, Exception):
+                self._say(str(res))
+                return
+            self.destroy()
+            self.on_found(res)
+
+        self._in_background(work, done)
+
+    def forget(self):
+        navidrome.forget()
+        self.user.set("")
+        self.password.set("")
+        self._say("Forgotten. Playlists already added stay on the list, but can't be "
+                  "read until you connect again.")

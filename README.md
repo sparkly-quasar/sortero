@@ -539,6 +539,14 @@ are just a title.
      keeps it, or asks for it. A smart playlist plays whatever its rules match
      now, and a playlist you rename or move to another folder is still found.
      Tracks that are only in the cloud have no file, so they're left out.
+   - **Playlists from Navidrome**, smart playlists and ones made on your phone
+     included, asked of the server each time, in Navidrome's order. Sortero
+     looks for Navidrome on your Tailscale network by itself, or you type the
+     server's address; then you log in once, and the login is kept in the
+     system's keychain. Each track is found in your collection by its path in
+     Navidrome's library, so the collection and Navidrome's music folder should
+     be the same folder (synced is fine). The server has to be reachable when
+     you prep.
 
    Sortero only reads these, and reads them again each time, so a change made
    in the app they came from is picked up. The × takes one off the list; the

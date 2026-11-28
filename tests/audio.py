@@ -86,3 +86,23 @@ def chunk(path, cid):
 def read(path):
     with open(path, "rb") as fh:
         return fh.read()
+
+
+def mp3_start(encoder=b"Lavc62.28", delay=576, crc_ok=True, tag=True, frames=3):
+    """The first frames of an MP3 (MPEG-1 Layer III, 320 kbps, 44.1 kHz, silent):
+    an Info frame with a LAME tag, as LAME and ffmpeg write it, unless `tag` is
+    False. Enough for mp3start; no decoder would make anything of the audio."""
+    from sortero.gig.mp3start import _crc16
+    header = b"\xFF\xFB\xE0\x44"
+    size = 144 * 320000 // 44100
+    audio = header + b"\0" * (size - 4)
+    if not tag:
+        return audio * frames
+    info = b"Info" + struct.pack(">I", 0x0F) + struct.pack(">II", frames, size * frames)
+    info += bytes(100) + struct.pack(">I", 0)
+    lame = encoder.ljust(9, b"\0")[:9] + bytes(12)
+    lame += bytes([delay >> 4, (delay & 15) << 4, 0]) + bytes(10)
+    first = header + bytes(32) + info + lame
+    crc = _crc16(first) ^ (0 if crc_ok else 0xFFFF)
+    first += struct.pack(">H", crc)
+    return first + b"\0" * (size - len(first)) + audio * (frames - 1)

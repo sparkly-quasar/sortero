@@ -1,5 +1,5 @@
-"""The Cue points window: where Gig prep finds each track's cues and beat grid, and
-the one adjustment MP3 copies can need. Opened from the main stick step."""
+"""The Cue points window: where Gig prep finds each track's cues and beat grid.
+Opened from the main stick step."""
 import os
 import tkinter as tk
 from tkinter import ttk, filedialog
@@ -10,14 +10,13 @@ EXPORT_HOW = ("rekordbox keeps cues in its own database, which Sortero can't rea
               "rekordbox choose File > Export Collection in xml format, and add that file "
               "here. Export it again whenever you change cues in rekordbox. Mixed In Key's "
               "own rekordbox.xml export works too.")
-SHIFT_HOW = ("Some players start an MP3 about 25 ms late, which puts every cue a sliver "
-             "before its beat. Leave this off unless you've seen that. To check once: "
-             "import a converted track with cues into rekordbox and zoom all the way in on "
-             "its first cue. If it sits just before the kick instead of on it, tick this.")
+TIMING_HOW = ("rekordbox starts an MP3 25 to 50 ms later than Mixxx and Mixed In Key do, "
+              "depending on how it was encoded. Sortero reads each MP3's header and moves "
+              "its cues and grid to match, so they land on the beat in rekordbox.")
 
 
 class CueDialog(tk.Toplevel):
-    def __init__(self, app, mp3_copies, on_change):
+    def __init__(self, app, on_change):
         super().__init__(app)
         self.on_change = on_change
         self.title("Cue points and beat grids")
@@ -55,15 +54,8 @@ class CueDialog(tk.Toplevel):
                   else "Mixxx's library isn't on this computer.",
                   style="Muted.TLabel").pack(anchor="w", pady=(4, 0))
 
-        if mp3_copies:
-            ttk.Label(body, text="MP3 copies", style="Heading.TLabel").pack(
-                anchor="w", pady=(ui.SECTION + 4, 0))
-            self.shift = tk.BooleanVar(value=bool(settings.get("gig_mp3_cue_shift")))
-            ttk.Checkbutton(body, text="Move cues 25 ms later on MP3 copies",
-                            variable=self.shift, command=self._shift_changed).pack(
-                anchor="w", pady=(4, 0))
-            ui.WrapLabel(body, style="Small.TLabel", text=SHIFT_HOW).pack(fill="x",
-                                                                         pady=(4, 0))
+        ui.WrapLabel(body, style="Small.TLabel", text=TIMING_HOW).pack(
+            fill="x", pady=(ui.SECTION, 0))
 
         ttk.Button(body, text="Done", command=self.destroy, default="active").pack(
             side="bottom", anchor="e")
@@ -96,10 +88,6 @@ class CueDialog(tk.Toplevel):
         self._draw()
         self.on_change(recount=True)
 
-    def _shift_changed(self):
-        settings.set("gig_mp3_cue_shift", bool(self.shift.get()))
-        self.on_change(recount=False)
 
-
-def open_for(app, mp3_copies, on_change):
-    return CueDialog(app, mp3_copies, on_change)
+def open_for(app, on_change):
+    return CueDialog(app, on_change)

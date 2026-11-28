@@ -280,6 +280,19 @@ class Blobs(TempDir):
         self.assertEqual(loudest, (254, 40, 128))
         self.assertEqual(points[0], (254, 40, 128))
 
+    def test_an_mp3s_lag_comes_off_the_grid_and_cues(self):
+        # The XML has rekordbox's times; Engine gets the gapless ones, as before.
+        cues = [D.Cue(1025, 0, None, "Drop"), D.Cue(2025, -1, 4025, "Roll")]
+        t = track(1, "a", "/Contents/a.mp3", cues=cues)
+        rate, samples = 44100, 44100 * 60
+        plain = self.write(t, E.Audio(rate, samples, [Grid(0.1, 120.0)]))
+        late = self.write(t, E.Audio(rate, samples, [Grid(0.125, 120.0)], lag=0.025))
+        self.assertEqual(read_beat_data(late[1])[3], read_beat_data(plain[1])[3])
+        pads, _, _, _ = read_quick_cues(late[2])
+        self.assertAlmostEqual(pads[0][1], 44100.0)
+        self.assertAlmostEqual(read_loops(late[3])[0][1], 88200.0)
+        self.assertAlmostEqual(read_loops(late[3])[0][2], 176400.0)
+
     def test_no_waveform_no_grid_no_cues(self):
         t = track(1, "a", "/Contents/a.mp3")
         td, bd, qc, lp, ow = self.write(t, E.Audio(48000, 48000 * 10))

@@ -7,6 +7,7 @@ from mutagen.id3 import GEOB, ID3, TBPM, TIT2, TKEY, TPE1
 from sortero import mixxx
 from sortero.gig import convert as C, cues, rbxml
 from sortero.gig.profiles import AudioInfo
+from tests.audio import mp3_start
 from tests.test_tagio import TempDir
 
 
@@ -16,10 +17,11 @@ def mik(obj):
 
 
 def tagged_mp3(path, title="Quasar", artist="Daryn", key="Cm", bpm="140", mik_cues=None,
-               grid=None):
-    """A file with an ID3 tag only: enough for tags and cues, no audio needed."""
+               grid=None, audio=b"\0" * 512):
+    """A file with an ID3 tag only: enough for tags and cues, no audio needed.
+    `audio` can be the start of a real MP3 (audio.mp3_start) for its LAME tag."""
     with open(path, "wb") as fh:
-        fh.write(b"\0" * 512)
+        fh.write(audio)
     t = ID3()
     for fr in (TIT2(encoding=3, text=[title]), TPE1(encoding=3, text=[artist]),
                TKEY(encoding=3, text=[key]), TBPM(encoding=3, text=[bpm])):
@@ -171,9 +173,9 @@ class Build(TempDir):
                              self.copy)]
         self.sets = [("Warmup", [self.flac]), ("Peak", [self.original, self.flac])]
 
-    def build(self, shift=False):
+    def build(self):
         tree, counts = rbxml.build(self.items, self.sets, "Sortero gig 2026-10-14",
-                                   cues.Finder(), shift)
+                                   cues.Finder())
         path = rbxml.write(self.path("gig.xml"), tree)
         return ET.parse(path).getroot(), counts
 
@@ -208,14 +210,36 @@ class Build(TempDir):
                          [("01 Warmup", "1", "0", "1"), ("02 Peak", "1", "0", "2")])
         self.assertEqual([t.get("Key") for t in lists[1].findall("TRACK")], ["2", "1"])
 
-    def test_cues_on_mp3_copies_move_only_when_asked(self):
-        root, _ = self.build(shift=False)
-        copy = root.find("COLLECTION/TRACK")
+    def test_mp3_times_move_to_rekordbox_s(self):
+        # The original stand-in has no MP3 frames: nothing to go by, no move.
+        root, _ = self.build()
+        copy, original = root.findall("COLLECTION/TRACK")
+        self.assertEqual(original.find("POSITION_MARK").get("Start"), "1.000")
+        # ffmpeg's copy of a FLAC: rekordbox plays it 1105 samples late
         self.assertEqual(copy.find("POSITION_MARK").get("Start"), "2.000")
-        root, _ = self.build(shift=True)
+        tagged_mp3(self.copy, title="Ninth Hour", audio=mp3_start(b"Lavc62.28"))
+        # a LAME original with Mixed In Key's cues and grid: 2257 samples
+        tagged_mp3(self.original, mik_cues=MIK_CUES, grid=(0.0089, 140.0),
+                   audio=mp3_start(b"LAME3.100"))
+        root, _ = self.build()
         copy, original = root.findall("COLLECTION/TRACK")
         self.assertEqual(copy.find("POSITION_MARK").get("Start"), "2.025")
-        self.assertEqual(original.find("POSITION_MARK").get("Start"), "1.000")
+        self.assertEqual(original.find("POSITION_MARK").get("Start"), "1.051")
+        self.assertEqual(original.find("TEMPO").get("Inizio"), "0.060")
+
+    def test_grid_from_another_source_moves_by_its_own_decoder(self):
+        tagged_mp3(self.original, mik_cues=MIK_CUES, audio=mp3_start(b"Lavf58.76"))
+        xml = self.path("collection.xml")
+        with open(xml, "w", encoding="utf-8") as fh:
+            fh.write(f"""<?xml version="1.0" encoding="UTF-8"?>
+<DJ_PLAYLISTS Version="1.0.0"><COLLECTION Entries="1">
+<TRACK TrackID="7" Name="T" Location="{rbxml.location(self.original)}">
+  <TEMPO Inizio="0.100" Bpm="140.00" Metro="4/4" Battito="1"/>
+</TRACK></COLLECTION></DJ_PLAYLISTS>""")
+        tree, _ = rbxml.build(self.items, self.sets, "Gig", cues.Finder(xml))
+        q = tree.getroot().findall("COLLECTION/TRACK")[1]
+        self.assertEqual(q.find("TEMPO").get("Inizio"), "0.100")         # rekordbox's own
+        self.assertEqual(q.find("POSITION_MARK").get("Start"), "1.025")  # MIK's, moved
 
     def test_slash_in_artist_or_album_becomes_a_dash(self):
         from mutagen.id3 import TALB
@@ -247,3 +271,35 @@ class Short(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Tempo(unittest.TestCase):
+    def rows(self, grids, duration=0):
+        return [(round(g.start, 6), g.bpm, g.beat) for g in rbxml.tempo_rows(grids, duration)]
+
+    def test_two_decimals_is_one_row(self):
+        self.assertEqual(self.rows([cues.Grid(0.025, 128.0)], 400), [(0.025, 128.0, 1)])
+
+    def test_first_beat_moves_to_the_start_by_whole_beats(self):
+        self.assertEqual(self.rows([cues.Grid(1.0, 120.0)]), [(0.0, 120.0, 3)])
+        self.assertEqual(self.rows([cues.Grid(-0.2, 120.0)]), [(0.3, 120.0, 2)])
+        self.assertEqual(self.rows([cues.Grid(0.3, 120.0, beat=2)]), [(0.3, 120.0, 2)])
+
+    def test_a_finer_bpm_is_re_anchored_on_bars(self):
+        exact = 127.98765
+        rows = rbxml.tempo_rows([cues.Grid(0.1, exact)], 420)
+        self.assertGreater(len(rows), 1)
+        period = 60 / exact
+        for r in rows:
+            n = (r.start - 0.1) / period
+            self.assertAlmostEqual(n, round(n), places=6)       # on the exact grid
+            self.assertEqual(round(n) % 4, 0)                   # on a bar line
+            self.assertEqual((r.bpm, r.beat), (127.99, 1))
+        # no stretch slips more than DRIFT before the next row or the end
+        ends = [r.start for r in rows[1:]] + [420]
+        for r, end in zip(rows, ends):
+            beats = (end - r.start) / period
+            self.assertLessEqual(beats * abs(60 / r.bpm - period), rbxml.DRIFT + 1e-9)
+
+    def test_without_a_duration_one_row(self):
+        self.assertEqual(len(rbxml.tempo_rows([cues.Grid(0.1, 127.98765)])), 1)

@@ -64,14 +64,19 @@ class Marks:
     def grid_from(self):
         return self.grid_source or self.source
 
-    def shifted(self, seconds):
-        """The same marks, moved later by `seconds` (see rbxml.MP3_COPY_DELAY)."""
-        if not seconds:
+    def shifted(self, seconds, grid_seconds=None):
+        """The same marks, moved later by `seconds`, and the grid by `grid_seconds`
+        (the same unless given: cues and grid can come from different programs,
+        each with its own idea of where an MP3 starts; see mp3start)."""
+        if grid_seconds is None:
+            grid_seconds = seconds
+        if not seconds and not grid_seconds:
             return self
         return Marks(self.source,
                      [Mark(m.start + seconds, m.name, m.num, m.type,
                            None if m.end is None else m.end + seconds) for m in self.marks],
-                     [Grid(g.start + seconds, g.bpm, g.meter, g.beat) for g in self.grids],
+                     [Grid(g.start + grid_seconds, g.bpm, g.meter, g.beat)
+                      for g in self.grids],
                      self.grid_source)
 
 

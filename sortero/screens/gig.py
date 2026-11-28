@@ -1101,12 +1101,11 @@ class GigScreen(Screen):
     def _xml_work(self, path, items, sets):
         """A task that writes the playlists file: (path, cue sources, tracks in it)."""
         source_xml, db = self._cue_places()
-        shift = bool(settings.get("gig_mp3_cue_shift"))
 
         def work(progress, log):
             progress(0, 0, "getting the set ready")
             finder = cues.Finder(source_xml, db, log=log)
-            tree, counts = rbxml.build(items, sets, rbxml.gig_name(), finder, shift,
+            tree, counts = rbxml.build(items, sets, rbxml.gig_name(), finder,
                                        progress=progress)
             progress(0, 0, "saving the playlists file")
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1123,7 +1122,7 @@ class GigScreen(Screen):
             self.refresh()
             if recount:
                 self._recount_cues()
-        gig_cues.open_for(self.app, self.target == convert.MP3, changed)
+        gig_cues.open_for(self.app, changed)
 
     def _choose_stick(self, which):
         """The stick chosen for this step, if it's still plugged in, else ask."""

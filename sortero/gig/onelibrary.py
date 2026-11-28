@@ -232,7 +232,18 @@ def _fill(tmp, tracks, playlists, device_name, today, artwork):
 
 # -------------------------------------------------------------------- read
 def read(path):
-    """[(content_id, path on the stick, title, file size)] and {playlist name: [content_id]}."""
+    """[(content_id, path on the stick, title, file size)] and {playlist name: [content_id]}.
+
+    Read from a copy, so the stick's file is never opened in place (offstick)."""
+    from .offstick import copy_of
+    try:
+        with copy_of(path) as local:
+            return _read(local)
+    except OSError as e:
+        raise OneLibraryError(f"it can't be read ({e})")
+
+
+def _read(path):
     con = _open(path)
     try:
         tracks = con.execute("SELECT content_id, path, title, fileSize FROM content "

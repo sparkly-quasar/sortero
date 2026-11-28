@@ -502,6 +502,23 @@ def _connect(path):
         raise EngineError(f"it can't be opened ({e})")
 
 
+def _off_stick(fn):
+    """Run fn on a copy of the m.db at `path`, so the stick's file is never opened
+    in place (offstick)."""
+    def wrapped(path):
+        from .offstick import copy_of
+        if not os.path.isfile(path):
+            raise EngineError("it isn't there")
+        try:
+            with copy_of(path) as local:
+                return fn(local)
+        except OSError as e:
+            raise EngineError(f"it can't be read ({e})")
+    wrapped.__doc__ = fn.__doc__
+    return wrapped
+
+
+@_off_stick
 def info(path):
     """{"uuid", "schema" (major, minor, patch), "tracks", "playlists"} of an m.db."""
     con = _connect(path)
@@ -530,6 +547,7 @@ def stick_path(path):
     return "/" + joined.replace(os.sep, "/")
 
 
+@_off_stick
 def read(path):
     """[(track id, path on the stick or None, title, file size)] and
     {playlist title: [track id, in order]}."""

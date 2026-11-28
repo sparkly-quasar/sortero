@@ -11,18 +11,19 @@ belong to other apps and are only read, though one that was added can be
 taken off the list again. More also holds the two tools that write Sortero's
 own: Fix broken links and Rebuild playlists from folders.
 """
-import os
+import os, webbrowser
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 
 from .. import journal, paths, playlists, ui
-from ..gig import sources
+from ..gig import navidrome, sources
 from .base import Screen, APP
 
 KINDS = {sources.SORTERO: "Sortero", sources.COLLECTION: "In your collection",
          sources.WATCHED: "Watched folder", sources.M3U: "Playlist file",
          sources.FOLDER: "Folder of tracks", sources.REKORDBOX: "rekordbox",
-         sources.MIXXX: "Mixxx", sources.ITUNES: "iTunes or Music"}
+         sources.MIXXX: "Mixxx", sources.ITUNES: "iTunes or Music",
+         sources.NAVIDROME: "Navidrome"}
 SHOW, RENAME, DELETE, REMOVE = ("Show in folder", "Rename…", "Delete…",
                                 "Take off the list…")
 
@@ -281,6 +282,9 @@ class YourPlaylistsScreen(Screen):
     def reveal(self):
         src = self._selected()
         if not src:
+            return
+        if src.kind == sources.NAVIDROME:
+            webbrowser.open(navidrome.web_link(src.path, src.ref[0]))
             return
         path = sources.file_of(src)
         if not os.path.exists(path):

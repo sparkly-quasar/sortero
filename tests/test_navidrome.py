@@ -6,8 +6,10 @@ from sortero.gig import navidrome as N, sources as S
 from tests.test_tagio import TempDir
 
 PLAYLISTS = [
-    {"id": "p1", "name": "Loved", "songCount": 2, "rules": {"all": [{"is": {"loved": True}}]}},
-    {"id": "p2", "name": "words", "songCount": 1, "rules": None},
+    {"id": "p1", "name": "Loved", "songCount": 2, "rules": {"all": [{"is": {"loved": True}}]},
+     "duration": 612.5, "evaluatedAt": "2026-11-28T20:00:00Z"},
+    {"id": "p2", "name": "words", "songCount": 1, "rules": None, "duration": 301.0,
+     "updatedAt": "2026-11-20T10:00:00Z"},
 ]
 TRACKS = {
     "p1": [{"id": "1", "path": "Techno/A - One.mp3", "libraryPath": "/music"},
@@ -96,6 +98,19 @@ class Server(TempDir):
                          [os.path.join(self.root, "Techno", "A - One.mp3"),
                           os.path.join(self.root, "House", "B - Two.flac")])
         self.assertEqual(S.count(src, self.root), 2)
+
+    def test_which_tracks_from_the_list_of_playlists(self):
+        src = S.navidrome_sources()[1][0]
+        n, before = S.measure(src, self.root)
+        self.assertEqual(n, 1)
+        self.assertEqual(before, "1:301.0:2026-11-20T10:00:00Z")
+        # one song swapped for another: the same count, a new length and time
+        PLAYLISTS[1].update(duration=287.0, updatedAt="2026-11-29T09:00:00Z")
+        self.addCleanup(PLAYLISTS[1].update, duration=301.0, updatedAt="2026-11-20T10:00:00Z")
+        N._clients.clear()          # the list of playlists is kept for a few seconds
+        n, after = S.measure(src, self.root)
+        self.assertEqual(n, 1)
+        self.assertNotEqual(after, before)
 
     def test_absolute_server_paths(self):
         src = S.navidrome_sources()[1][0]

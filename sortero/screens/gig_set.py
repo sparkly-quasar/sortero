@@ -357,6 +357,7 @@ class SetPicker(tk.Frame):
         self.screen, self.app = screen, screen.app
         self.chosen = list(settings.get("gig_playlists") or [])     # Source keys
         self.sources, self.counts = {}, {}
+        self.prints = {}        # Source key -> fingerprint of its tracks (sources.measure)
         self._undo = None
 
         # The step's header: Clear set
@@ -467,10 +468,10 @@ class SetPicker(tk.Frame):
         """Read every playlist again: one may have changed in the app that made it."""
         root = self.app.root_dir.get()
         self.sources = {s.key: s for s in sources.listed(root)}
-        self.counts = {}
+        self.counts, self.prints = {}, {}
         for key, src in self.sources.items():
             try:
-                self.counts[key] = sources.count(src, root)
+                self.counts[key], self.prints[key] = sources.measure(src, root)
             except sources.SourceError:
                 self.counts[key] = None
         self.chosen = [k for k in self.chosen if k in self.sources]
@@ -494,6 +495,21 @@ class SetPicker(tk.Frame):
 
     def track_count(self):
         return sum(self.counts.get(k) or 0 for k in self.chosen)
+
+    def fingerprints(self):
+        """Which tracks the chosen playlists hold, as a fingerprint for each,
+        read when the playlists were last read (or now, for one added since)."""
+        root = self.app.root_dir.get()
+        out = []
+        for key in self.chosen:
+            if key not in self.prints and key in self.sources:
+                try:
+                    self.counts[key], self.prints[key] = sources.measure(
+                        self.sources[key], root)
+                except sources.SourceError:
+                    self.prints[key] = None
+            out.append(self.prints.get(key))
+        return out
 
     # ------------------------------------------------------------ drawing
     def _fill(self):

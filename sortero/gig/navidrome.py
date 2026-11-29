@@ -172,14 +172,18 @@ class Client:
             raise self._went_down(e) from e
 
     def playlists(self, fresh=False):
-        """[{"id", "name", "songCount", "smart"}] by name. Reused for a few
+        """[{"id", "name", "songCount", "smart", "duration", "changed"}] by name.
+        duration and changed (when the server last changed it) say whether
+        its tracks changed without asking for them. Reused for a few
         seconds unless `fresh`, since Gig prep counts every playlist's tracks."""
         if not fresh and self._listing and time.monotonic() - self._listing[0] < FRESH:
             return self._listing[1]
         rows = self.get("/api/playlist", {"_start": 0, "_end": LOTS,
                                           "_sort": "name", "_order": "ASC"}) or []
         found = [{"id": p["id"], "name": p.get("name") or "Untitled",
-                 "songCount": p.get("songCount") or 0, "smart": bool(p.get("rules"))}
+                 "songCount": p.get("songCount") or 0, "smart": bool(p.get("rules")),
+                  "duration": p.get("duration") or 0,
+                  "changed": p.get("evaluatedAt") or p.get("updatedAt") or ""}
                 for p in rows if isinstance(p, dict) and p.get("id")]
         self._listing = (time.monotonic(), found)
         return found

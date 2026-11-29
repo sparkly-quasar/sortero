@@ -314,6 +314,26 @@ class ITunes(TempDir):
         self.assertEqual(S.Source.from_dict(src.to_dict()).key, src.key)
 
 
+class Fingerprints(TempDir):
+    """Which tracks a playlist holds, so a swapped song shows even when the
+    count stays the same."""
+
+    def test_a_swapped_track_changes_it(self):
+        root = self.path("Music")
+        a, b, c = (touch(os.path.join(root, "Techno", f"{x}.mp3")) for x in "abc")
+        playlists.write(root, "Warmup", [a, b])
+        src = S.Source(S.SORTERO, playlists.playlist_dir(root), "Warmup")
+        n, before = S.measure(src, root)
+        self.assertEqual(n, 2)
+        self.assertEqual(S.measure(src, root), (2, before))        # read again: the same
+        playlists.write(root, "Warmup", [a, c])
+        n, after = S.measure(src, root)
+        self.assertEqual(n, 2)
+        self.assertNotEqual(after, before)
+        playlists.write(root, "Warmup", [b, a])                     # the order counts too
+        self.assertNotEqual(S.measure(src, root)[1], before)
+
+
 class Remembering(TempDir):
     def setUp(self):
         super().setUp()

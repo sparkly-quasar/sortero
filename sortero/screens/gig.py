@@ -663,8 +663,10 @@ class GigScreen(Screen):
 
     # --------------------------------------------- remembering a checked gig
     def _signature(self):
+        # Which tracks, not only how many: a playlist with one song swapped for
+        # another must not count a stick checked for the old one as done.
         key = json.dumps([self.picker.chosen, self.profile.key, self.target,
-                          self.picker.track_count()])
+                          self.picker.track_count(), self.picker.fingerprints()])
         return hashlib.sha1(key.encode()).hexdigest()
 
     def _remember(self):

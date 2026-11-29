@@ -39,7 +39,7 @@ import collections, datetime, os
 import tkinter as tk
 from tkinter import ttk, messagebox, simpledialog
 
-from .. import journal, nextup, playlists, settings, tempo, ui
+from .. import journal, nextup, paths, playlists, settings, tempo, ui
 from ..common import fold
 from ..gig import sources
 from ..transport import Transport
@@ -59,6 +59,12 @@ SETTING = "set_designer"
 SEND, START, CLEAR = "Send to Gig prep…", "Start from a playlist…", "Clear the set…"
 OUTRO = 60.0        # how far from the end Outro starts: the last minute, where you mix out
 BRIDGES = 12
+
+
+def short(path):
+    """A path with the home folder as ~, as Gig prep shows them."""
+    home = os.path.expanduser("~")
+    return "~" + path[len(home):] if home and path.startswith(home + os.sep) else path
 
 
 def blend_word(f):
@@ -205,7 +211,9 @@ class SetDesignerScreen(Screen):
                "Order set puts the whole set in the order that flows best, or along a "
                "shape: Build up; Build, peak, land; Waves; or Genre journey, which keeps "
                "each genre together in the journey's order. Undo order puts it back.\n\n"
-               "Save as playlist writes the set to _Playlists, and History can undo that. "
+               "Save as playlist writes the set as an .m3u8 file to _Playlists, the "
+               "folder Sortero keeps playlists in, inside your collection folder. "
+               "Show opens it there. History can undo saving it. "
                "Send to Gig prep saves it and adds it to the end of your gig set.\n\n"
                "Suggestions come from key, BPM and energy tags, so they're only as good as "
                "your analysis: tracks without them score neither up nor down.")
@@ -361,8 +369,14 @@ class SetDesignerScreen(Screen):
         self.undo_btn = ttk.Button(order, text="Undo order", command=self.undo_order,
                                    state="disabled")
         self.undo_btn.pack(side="left", padx=(ui.GAP, 0))
-        self.order_note = ttk.Label(below, style="Muted.TLabel")
-        self.order_note.pack(fill="x", pady=(4, 0))
+        # What Order set, Save and the like just did; after a save, Show opens
+        # the playlist's folder with the file selected
+        note_row = ttk.Frame(below)
+        note_row.pack(fill="x", pady=(4, 0))
+        self.saved_link = ui.link(note_row, "Show", self.show_saved)
+        self.saved_path = None
+        self.order_note = ui.WrapLabel(note_row, style="Muted.TLabel")
+        self.order_note.pack(side="left", fill="x", expand=True)
 
         # ---- what fits next
         self.next_label = ttk.Label(right, font=ui.STRONG)
@@ -652,6 +666,7 @@ class SetDesignerScreen(Screen):
             self._undo = None
         self.bridging = None
         self.order_note.configure(text="")
+        self._saved(None)
         self._remember()
         self._show_set(select)
 
@@ -1047,8 +1062,12 @@ class SetDesignerScreen(Screen):
         if not root:
             self.app.require_root()
             return None
+        folder = short(playlists.playlist_dir(root))
         name = simpledialog.askstring(
-            APP, "Save the set as a playlist called:", parent=self,
+            APP, "Sortero saves the set as a playlist file (.m3u8) in\n"
+                 f"{folder},\n"
+                 "where Gig prep and other DJ apps can open it.\n\n"
+                 "Call the playlist:", parent=self,
             initialvalue=f"Set {datetime.date.today().isoformat()}")
         if not name or not name.strip():
             return None
@@ -1075,8 +1094,22 @@ class SetDesignerScreen(Screen):
         self.history = None         # the new playlist counts as history from now on
         saved = os.path.splitext(os.path.basename(fp))[0]
         self.app.log(f"set designer: saved {saved} ({len(self.set)} tracks)")
-        self.order_note.configure(text=f"Saved as “{saved}” in _Playlists.")
+        self.order_note.configure(text=f"Saved as “{saved}” in {short(os.path.dirname(fp))}.")
+        self._saved(fp)
         return saved
+
+    def _saved(self, path):
+        """Offer Show for the playlist just saved, or take it away."""
+        self.saved_path = path
+        if path:
+            self.saved_link.pack(side="right", anchor="n", padx=(ui.GAP, 0),
+                                 before=self.order_note)
+        else:
+            self.saved_link.pack_forget()
+
+    def show_saved(self):
+        if self.saved_path and os.path.exists(self.saved_path):
+            paths.reveal(self.saved_path)
 
     def send_to_gig(self):
         name = self.save()
@@ -1086,7 +1119,9 @@ class SetDesignerScreen(Screen):
         added = self.app.screens["gig"].picker.take(src)
         said = ("and added it to the end of your gig set" if added else
                 "and it's already in your gig set")
-        if messagebox.askyesno(APP, f"Saved “{name}” {said}.\n\nOpen Gig prep now?"):
+        folder = short(playlists.playlist_dir(self._root()))
+        if messagebox.askyesno(APP, f"Saved “{name}” in {folder} {said}.\n\n"
+                                    "Open Gig prep now?"):
             self.app.show("gig")
 
     # ------------------------------------------------------------ from a playlist

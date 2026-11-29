@@ -6,7 +6,7 @@ card that can be dismissed. Licence holders never see it.
 """
 import os
 
-from . import licence, settings
+from . import licence, settings, store
 from .common import AUDIO_EXTS
 
 EVERY = 100
@@ -27,6 +27,8 @@ def count(entries):
 
 def due():
     """The number of tracks sorted if a reminder is owed, else 0."""
+    if not store.SELLING:
+        return 0
     total = int(settings.get("tracks_sorted") or 0)
     shown = int(settings.get("supporter_reminded_at") or 0)
     if total // EVERY <= shown // EVERY or licence.status().pro:

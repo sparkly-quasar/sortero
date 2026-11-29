@@ -5,7 +5,7 @@ from tkinter import ttk, filedialog, messagebox
 
 from . import (library, organize, journal, playlists, paths, settings, updates, wizard,
                session, updater, review, flatten, processed, importer, ui, licence,
-               supporter, tagcache, common)
+               supporter, tagcache, common, store)
 from .screens.base import APP, RESCAN, changes
 from .screens.todo import TodoScreen
 from .screens.add_music import AddMusicScreen
@@ -139,7 +139,8 @@ class Sortero(tk.Tk):
         self.refresh_banner()
         self.show("todo")
         self.after(250, self._first_run)
-        self.after(4000, self._maybe_check_licence)
+        if store.SELLING:
+            self.after(4000, self._maybe_check_licence)
 
     # -- window chrome -----------------------------------------------------
     def _build_menu(self):
@@ -181,7 +182,8 @@ class Sortero(tk.Tk):
 
         helpm = tk.Menu(menubar, tearoff=0, name="help")
         helpm.add_command(label="Setup Guide…", command=self.run_wizard)
-        helpm.add_command(label="Support Sortero…", command=lambda: self.show("pro"))
+        if store.SELLING:
+            helpm.add_command(label="Support Sortero…", command=lambda: self.show("pro"))
         helpm.add_separator()
         helpm.add_command(label="Check for Updates…",
                           command=lambda: self.check_updates(quiet=False))
@@ -210,7 +212,8 @@ class Sortero(tk.Tk):
         filler = tk.Frame(side)
         ui.paint(filler, bg="sidebar")
         filler.pack(fill="both", expand=True)
-        self._nav_item("pro", "Support Sortero")
+        if store.SELLING:
+            self._nav_item("pro", "Support Sortero")
         self._nav_item("settings", "Settings")
 
         self.coll_lab = tk.Label(side, font=ui.SMALL, anchor="w", justify="left",
@@ -800,7 +803,9 @@ class Sortero(tk.Tk):
             self.after(2500, lambda: self.check_updates(quiet=True))
 
     def _offer_install(self, res):
-        """Found a newer release. A supporter's copy downloads it, swaps it in and relaunches."""
+        """Found a newer release. A built copy downloads it, swaps it in and relaunches:
+        from the public GitHub release, or while Sortero is sold, through the
+        licence server for a supporter's copy."""
         import webbrowser
         if not updater.running_frozen():
             if messagebox.askyesno(APP, res["message"] + "\n\nThis copy runs from source, "
@@ -808,7 +813,8 @@ class Sortero(tk.Tk):
                                         "releases?"):
                 webbrowser.open(res.get("url") or updates.RELEASES_URL)
             return
-        if not licence.status().pro:
+        through_licence = store.SELLING
+        if store.SELLING and not licence.status().pro:
             if messagebox.askyesno(APP, res["message"] + "\n\nOne-click updates come with "
                                         "a Supporter licence. Find out more?"):
                 self.show("pro")
@@ -821,8 +827,9 @@ class Sortero(tk.Tk):
 
         def work(progress, log):
             try:
-                build = licence.latest_build()
-            except licence.LicenceError as e:
+                build = (licence.latest_build() if through_licence
+                         else updater.pick_asset(res.get("assets") or []))
+            except (licence.LicenceError, updater.UpdateError) as e:
                 return ("error", str(e))
             log(f"downloading {build.get('name') or 'the update'}…")
             new = updater.prepare(build, progress=progress)
@@ -858,7 +865,7 @@ class Sortero(tk.Tk):
         def done(res):
             state = res["state"]
             if state == "update" and quiet and updater.running_frozen() \
-                    and not licence.status().pro:
+                    and store.SELLING and not licence.status().pro:
                 # no nagging on launch: without a licence there's nothing to install
                 self.log(f"update check: {res['message']}")
             elif state == "update":

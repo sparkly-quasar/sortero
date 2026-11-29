@@ -7,6 +7,12 @@ and the server's address are public by design.
 # The Cloudflare Worker from server/, for example
 # "https://sortero-pro.yourname.workers.dev". Updates, downloads and
 # subscription checks all go through it.
+# Whether Sortero asks for support at all. Off while it's still in development:
+# every copy updates itself from the public GitHub release, nothing asks for a
+# licence, and Support Sortero isn't in the sidebar. The licence code stays, so
+# turning this back on brings it all back.
+SELLING = False
+
 SERVER = "https://sortero-pro.habituatingtowholeness.workers.dev"
 
 # One entry per Stripe Payment Link. Leave "url" empty to show a plan as not on

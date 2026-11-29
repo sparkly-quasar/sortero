@@ -52,7 +52,8 @@ NEXT_COLUMNS = [("fit", "Fit", 38), ("track", "Track", 150), ("key", "Key", 42),
                 ("bpm", "BPM", 48), ("energy", "Energy", 56), ("why", "Why", 150)]
 DIRECTIONS = [("any", "Any"), ("build", "Build"), ("hold", "Hold"), ("drop", "Drop")]
 SHAPE_NAMES = {label: key for key, label in nextup.SHAPES.items()}
-SUGGESTIONS = 15
+SUGGESTIONS = 15                # how many suggestions show at first, unless you choose
+SHOWN_CHOICES = (15, 30, 100, 200)
 SEARCH_LIMIT = 200
 SETTING = "set_designer"
 SEND, START, CLEAR = "Send to Gig prep…", "Start from a playlist…", "Clear the set…"
@@ -174,6 +175,8 @@ class SetDesignerScreen(Screen):
                "going the way you choose. Tracks your own playlists put next to each other "
                "get a lift, and say so. Key clashes and tempo jumps are left out, unless "
                "you've paired them before.\n\n"
+               "Show sets how many suggestions the list starts with: 15, 30, 100 or 200. "
+               "Show more adds the next lot under them.\n\n"
                "Double-click a suggestion, or press Return, to add it after the selected "
                "track. Type in Search to add any track instead; the best fits come first.\n\n"
                "Listen before you add: click a track in either list and the player below "
@@ -377,6 +380,22 @@ class SetDesignerScreen(Screen):
         add.pack(fill="x", pady=(ui.GAP, 0), padx=(ui.GAP, 0))
         self.add_btn = ttk.Button(add, text="Add to set", command=self.add_selected)
         self.add_btn.pack(side="left")
+        # How many suggestions show, and Show more for the next lot
+        self.shown_var = tk.IntVar(value=SUGGESTIONS)
+        self.pages = 1                  # lots shown so far, after Show more
+        self._pages_for = None          # what they were shown for
+        # on a line of its own: beside Add to set it crowded out Show more
+        chooser = ttk.Frame(below)
+        chooser.pack(fill="x", pady=(ui.GAP, 0), padx=(ui.GAP, 0))
+        ttk.Label(chooser, text="Show", style="Muted.TLabel").pack(side="left",
+                                                                  padx=(0, ui.GAP))
+        for n in SHOWN_CHOICES:
+            ttk.Radiobutton(chooser, text=str(n), value=n, variable=self.shown_var,
+                            style="Chip.Toolbutton",
+                            command=self._shown_changed).pack(side="left", padx=(0, 4))
+        ttk.Label(chooser, text="at a time", style="Muted.TLabel").pack(
+            side="left", padx=(ui.GAP - 4, 0))
+        self.more_link = ui.link(add, "Show more", self.show_more)
         self.why = ui.WrapLabel(below, style="Muted.TLabel")
         self.why.pack(fill="x", pady=(4, 0), padx=(ui.GAP, 0))
 
@@ -447,6 +466,8 @@ class SetDesignerScreen(Screen):
         self.set = [by_path[p] for p in keep if p in by_path]
         self.light_keys.set(bool(saved.get("light_keys")))
         self.journey_on.set(bool(saved.get("journey")))
+        shown = saved.get("shown")
+        self.shown_var.set(shown if shown in SHOWN_CHOICES else SUGGESTIONS)
         stages = saved.get("stages") if saved.get("root") == root else None
         self.stages = nextup.Journey.from_list(stages) if stages else None
 
@@ -455,6 +476,7 @@ class SetDesignerScreen(Screen):
             settings.set(SETTING, {
                 "root": self._root(), "paths": [r.path for r in self.set],
                 "light_keys": self.light_keys.get(), "journey": self.journey_on.get(),
+                "shown": self.shown_var.get(),
                 "stages": self.stages.to_list() if self.stages else None})
         except OSError:
             pass        # not being able to remember the set is no reason to stop
@@ -730,7 +752,9 @@ class SetDesignerScreen(Screen):
         tv = self.next_tv
         tv.delete(*tv.get_children())
         self.rows = {}
+        more = False
         if not self.app.recs:
+            self.more_link.pack_forget()
             self.next_label.configure(text="What fits next")
             self.why.configure(text="Sortero hasn't read your collection yet.")
             self._next_selected()
@@ -755,8 +779,17 @@ class SetDesignerScreen(Screen):
                 text=f"{ui.plural(len(found), 'match', 'matches')} for “{query}”{more}"
                      + (f", best fit after “{anchor.display}” first" if anchor else ""))
         elif anchor:
+            # Show more adds another lot to the same suggestions; anything else
+            # that changes them starts again from the first lot.
+            what = (anchor.path, direction, style.light_keys, len(self.set),
+                    self.shown_var.get())
+            if what != self._pages_for:
+                self._pages_for, self.pages = what, 1
+            n = self.shown_var.get() * self.pages
             shown = nextup.suggest(anchor, self.app.recs, direction, history,
-                                   exclude=self.set, n=SUGGESTIONS, style=style)
+                                   exclude=self.set, n=n + 1, style=style)
+            more = len(shown) > n
+            shown = shown[:n]
             self.next_label.configure(text=f"What fits after “{anchor.display}”")
         else:
             shown = []
@@ -771,7 +804,27 @@ class SetDesignerScreen(Screen):
                 "" if f is None else ", ".join(f.reasons)))
         if shown:
             self._select_quietly(tv, "0")
+        if more and not query and anchor:
+            self.more_link.pack(side="left", padx=(ui.SECTION, 0))
+        else:
+            self.more_link.pack_forget()
         self._next_selected(empty=self._empty_text(anchor, query))
+
+    def show_more(self):
+        """The next lot of suggestions under the ones shown, keeping your place."""
+        sel = self.next_tv.selection()
+        first_new = len(self.next_tv.get_children())
+        self.pages += 1
+        self.refresh_next()
+        tv = self.next_tv
+        if sel and tv.exists(sel[0]):
+            self._select_quietly(tv, sel[0])
+        if tv.exists(str(first_new)):
+            tv.see(str(first_new))
+
+    def _shown_changed(self):
+        self._remember()
+        self.refresh_next()
 
     def _empty_text(self, anchor, query):
         if query:
@@ -864,6 +917,7 @@ class SetDesignerScreen(Screen):
 
     def _show_bridges(self, i, found):
         self.bridging = i
+        self.more_link.pack_forget()
         if self.search_var.get():
             self.search_var.set("")
             if self._after:

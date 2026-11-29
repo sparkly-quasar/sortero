@@ -291,12 +291,23 @@ class SetDesigner(unittest.TestCase):
         for t in (("Ana Lusk", "Harbour"), ("Ana Lusk", "Slow Tide")):
             self.sd.add(self.rec(*t))
         with mock.patch("sortero.screens.set_designer.simpledialog.askstring",
-                        return_value="Friday warmup"):
+                        return_value="Friday warmup") as asked:
             self.assertEqual(self.sd.save(), "Friday warmup")
+        # it says where the playlist goes, and where it went, with Show
+        folder = playlists.playlist_dir(self.root)
+        self.assertIn(os.path.basename(folder), asked.call_args[0][1])
+        self.assertIn("_Playlists", self.sd.order_note.cget("text"))
+        self.assertEqual(self.sd.saved_link.winfo_manager(), "pack")
+        self.assertEqual(self.sd.saved_path,
+                         os.path.join(folder, "Friday warmup.m3u8"))
+        with mock.patch("sortero.screens.set_designer.paths.reveal") as reveal:
+            self.sd.show_saved()
+        reveal.assert_called_once_with(self.sd.saved_path)
         got = playlists.entries(self.root, "Friday warmup")
         self.assertEqual([os.path.normcase(p) for p in got],
                          [os.path.normcase(r.path) for r in self.sd.set])
         self.sd.add(self.rec("Juno Farrow", "Glasshouse"))
+        self.assertEqual(self.sd.saved_link.winfo_manager(), "")     # the set changed since
         with mock.patch("sortero.screens.set_designer.simpledialog.askstring",
                         return_value="Friday warmup"), \
                 mock.patch("sortero.screens.set_designer.messagebox.askyesno",

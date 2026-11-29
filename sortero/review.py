@@ -238,6 +238,7 @@ class ReviewDialog(tk.Toplevel):
         lf.pack(fill="both", expand=True)
         self.lb = tk.Listbox(lf, font=ui.MONO, activestyle="none",
                              exportselection=False)
+        ui.field(self.lb)
         sb = ttk.Scrollbar(lf, orient="vertical", command=self.lb.yview)
         self.lb.configure(yscrollcommand=sb.set)
         sb.pack(side="right", fill="y")          # before the list: see ui.tree

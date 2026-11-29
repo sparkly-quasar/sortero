@@ -121,7 +121,7 @@ class Task:
 class Sortero(tk.Tk):
     def __init__(self):
         super().__init__()
-        ui.setup(self)
+        ui.setup(self, booth=bool(settings.get("booth_look")))
         self.title(APP)
         self.geometry("1120x740")
         self.minsize(980, 640)
@@ -225,7 +225,7 @@ class Sortero(tk.Tk):
     def _nav_item(self, key, label):
         row = tk.Frame(self.side, padx=12, pady=6)
         text = tk.Label(row, text=label, font=ui.BODY, anchor="w")
-        badge = tk.Label(row, text="", font=ui.SMALL)
+        badge = tk.Label(row, text="", font=ui.COUNT)
         text.pack(side="left", fill="x", expand=True)
         badge.pack(side="right")
         row.pack(fill="x", padx=8, pady=1)
@@ -239,7 +239,8 @@ class Sortero(tk.Tk):
         bg = "select" if on else "sidebar"
         ui.paint(row, bg=bg)
         ui.paint(text, bg=bg, fg="on_select" if on else "text")
-        ui.paint(badge, bg=bg, fg="on_select" if on else "muted")
+        ui.paint(badge, bg=bg, fg="count_on" if on else "count")
+        ui.edge(row, "live" if on else None)    # Booth: the screen that's live
 
     def _show_collection(self):
         d = self.root_dir.get()
@@ -256,7 +257,7 @@ class Sortero(tk.Tk):
         ttk.Separator(main, orient="horizontal").pack(side="bottom", fill="x")
         self.status = ttk.Label(foot, text="Ready", style="Muted.TLabel")
         self.status.pack(side="left")
-        self.progress = ttk.Progressbar(foot, mode="determinate", length=260)
+        self.progress = ui.Progress(foot, length=260)
         self.progress.pack(side="right")
 
         self.banner = tk.Frame(main, padx=16, pady=8)

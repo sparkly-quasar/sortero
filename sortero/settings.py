@@ -31,6 +31,8 @@ DEFAULTS = {
     # the iTunes or Music library XML Gig prep last read playlists from ("" = look
     # where iTunes and Music keep it)
     "gig_itunes_xml": "",
+    # the Booth look: dark, with deck colours for keys, BPM and energy
+    "booth_look": False,
 }
 
 

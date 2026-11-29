@@ -173,6 +173,27 @@ class TheAlbumNamesTheArtist(unittest.TestCase):
                 comment="Visit https://rayzeh.bandcamp.com")
         self.assertEqual(kinds(release_credits([r])), {"a.mp3": ALBUM_NAME})
 
+    def test_a_compilations_name_is_not_an_artist(self):
+        album = "Old Tales - Various Artists - Free Download [RZH017]"
+        tracks = (("Aanghel", "Perseid"), ("NAAiV", "Day One"), ("Felix", "Cecil"))
+        for name, kw in {"as it came": dict(albumartist=VARIOUS, label="Rayzeh"),
+                         "bare tags": {}}.items():
+            with self.subTest(name):
+                recs = [rec("Rominimal", t, a, t, album, **kw) for a, t in tracks]
+                self.assertEqual(release_credits(recs), {})
+        # one track alone: the album's tail still says it's various artists
+        r = rec("Rominimal", "a", "Aanghel", "Perseid", album)
+        self.assertEqual(release_credits([r]), {})
+        # or its Label tag shows the artist tag isn't the label
+        r = rec("Rominimal", "a", "Aanghel", "Perseid", "Old Tales - Free [RZH017]",
+                label="Rayzeh")
+        self.assertEqual(release_credits([r]), {})
+
+    def test_the_album_names_one_of_the_tagged_artists(self):
+        r = rec("Techno", "a", "Zuma Studio ft. Euroeffe", "Slampan",
+                "Zuma Studio - Things That Almost Exist (ST106)")
+        self.assertEqual(release_credits([r]), {})
+
     def test_with_neither_its_left_alone(self):
         for comment in (None, "Visit https://dojas.bandcamp.com"):
             with self.subTest(comment=comment):

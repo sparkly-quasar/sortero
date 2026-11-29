@@ -308,18 +308,32 @@ def _list_parts(artist):
     return parts if len(parts) >= 2 else set()
 
 
-def _album_artist_name(r, artist):
+def _album_artist_name(r, artist, album_artists=()):
     """The artist an album tag like "DOJAS - Pulsar EP [RZH018]" names, when
     it isn't the tagged artist and the release looks like a label's: a
     catalogue number in the album, or the artist's own Bandcamp page in the
-    comment."""
+    comment.
+
+    Never for a compilation, where the album's first part is its name ("Old
+    Tales - Various Artists - Free Download [RZH017]"): the release says it's
+    by various artists, other tracks of it are tagged with other artists
+    (`album_artists`, the plain names seen on this album), or a Label tag
+    other than the artist shows the artist tag isn't holding the label. Nor
+    when the name is already one of the tagged artists ("Zuma Studio" for
+    "Zuma Studio ft. Euroeffe")."""
     album = r.album or ""
     m = _DASH.search(album)
     if not m:
         return None
     name = album[:m.start()].strip()
+    tail = album[m.end():].strip()
     if (not name or _plain(name) in (_plain(artist), "") or _plain(name) in PLACEHOLDER_NAMES
-            or not album[m.end():].strip()):
+            or not tail or _names(name) & _names(artist)):
+        return None
+    if (_plain(r.albumartist or "") in PLACEHOLDER_NAMES
+            or any(_plain(p) in PLACEHOLDER_NAMES for p in _DASH.split(tail))
+            or (r.label and _plain(r.label) != _plain(artist))
+            or set(album_artists) - {_plain(artist)}):
         return None
     sub = _BANDCAMP.search(r.comment or "")
     if _CATALOGUE.search(album) or (sub and _plain(sub.group(1)) == _plain(artist)):
@@ -348,10 +362,13 @@ def release_credits(recs):
     live = [r for r in recs if not r.protected]
     known_labels = {_plain(r.label) for r in live if r.label}
     groups = collections.defaultdict(list)
+    album_artists = collections.defaultdict(set)    # plain album: plain artists
     for r in live:
         a, _ = tagged_names(r)
         if a and _plain(a):
             groups[(_plain(a), _plain(r.album or ""))].append(r)
+            if _plain(r.album or ""):
+                album_artists[_plain(r.album)].add(_plain(a))
 
     out = {}
     releases = []       # (flagged tracks, album artist, compilation, plain names)
@@ -402,7 +419,7 @@ def release_credits(recs):
             continue
 
         for r in plain:
-            name = _album_artist_name(r, artist)
+            name = _album_artist_name(r, artist, album_artists[palb])
             if name and not placeholder and not parts:
                 out[r.path] = ReleaseCredit(ALBUM_NAME, name, None, albumartist=name,
                                             label=artist, sure=False)

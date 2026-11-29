@@ -68,6 +68,7 @@ class HistoryScreen(Screen):
         self.log_frame = ttk.Frame(self)
         self.txt = tk.Text(self.log_frame, height=8, font=ui.MONO, wrap="none",
                            highlightthickness=0)
+        ui.field(self.txt)
         self.txt.pack(fill="both", expand=True)
         self.log_link = ui.link(self.bar.left, "Show log", self.toggle_log)
         self.log_link.pack(side="left")

@@ -42,6 +42,7 @@ class StreamingPlaylistsScreen(Screen):
 
         self.paste_frame = ttk.Frame(self)
         self.paste = tk.Text(self.paste_frame, height=6, font=ui.MONO, wrap="none")
+        ui.field(self.paste)
         self.paste.pack(fill="x")
         self.paste.bind("<KeyRelease>", lambda e: self._reset())
         self.paste_open = False

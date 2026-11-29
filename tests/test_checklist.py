@@ -16,6 +16,12 @@ def stick(ready, name="MAIN", summary="rekordbox library, 3 tracks"):
                         summary, "" if ready else "exFAT isn't read by every player.")
 
 
+def State(*a, **kw):
+    """A gig whose stick (step 1) is in and fine, unless a test says otherwise."""
+    kw.setdefault("stick_ok", True)
+    return K.State(*a, **kw)
+
+
 def statuses(st):
     return {s.key: s.status for s in K.steps(st)}
 
@@ -25,12 +31,33 @@ def step(st, key):
 
 
 class Steps(unittest.TestCase):
-    def test_five_steps_in_gig_order(self):
-        self.assertEqual([s.key for s in K.steps(K.State())], list(K.KEYS))
+    def test_six_steps_in_gig_order(self):
+        self.assertEqual([s.key for s in K.steps(State())], list(K.KEYS))
+        self.assertEqual(K.KEYS[0], "stick")
+
+    def test_the_stick_comes_first(self):
+        st = K.State()
+        self.assertEqual(statuses(st)["stick"], K.NEXT)
+        self.assertEqual(K.current(K.steps(st)), "stick")
+        self.assertIn("Plug in", step(st, "stick").text)
+
+    def test_the_set_can_be_chosen_before_the_stick_is_in(self):
+        st = K.State(["Warmup"], 2, items=[item(C.READY)])
+        self.assertEqual(statuses(st)["set"], K.DONE)
+        self.assertEqual(statuses(st)["tracks"], K.DONE)
+        # but nothing's written without it
+        self.assertEqual(statuses(st)["main"], K.WAITING)
+        self.assertEqual(K.current(K.steps(st)), "stick")
+
+    def test_a_stick_thats_in_says_so(self):
+        st = K.State(stick_ok=True, stick_text="“GIG”: FAT32, MBR, one partition.")
+        self.assertEqual(statuses(st)["stick"], K.DONE)
+        self.assertEqual(step(st, "stick").text, "“GIG”: FAT32, MBR, one partition.")
+        self.assertEqual(K.current(K.steps(st)), "set")
 
     def test_nothing_chosen_yet(self):
-        st = K.State()
-        self.assertEqual(statuses(st), {"set": K.NEXT, "tracks": K.WAITING,
+        st = State()
+        self.assertEqual(statuses(st), {"stick": K.DONE, "set": K.NEXT, "tracks": K.WAITING,
                                         "main": K.WAITING, "backup": K.WAITING,
                                         "ready": K.WAITING})
         self.assertIsNone(K.next_step(K.steps(st)))
@@ -38,19 +65,19 @@ class Steps(unittest.TestCase):
         self.assertIn("play order", step(st, "set").text)
 
     def test_chosen_so_the_tracks_are_next(self):
-        st = K.State(["Warmup", "Peak"], 40)
+        st = State(["Warmup", "Peak"], 40)
         nxt = K.next_step(K.steps(st))
         self.assertEqual((nxt.key, nxt.button), ("tracks", "Check the tracks"))
         self.assertEqual(step(st, "set").text, "Warmup → Peak · 40 tracks")
 
     def test_copies_needed(self):
-        st = K.State(["Warmup"], 3, items=[item(C.READY), item(C.CONVERT), item(C.CONVERT)])
+        st = State(["Warmup"], 3, items=[item(C.READY), item(C.CONVERT), item(C.CONVERT)])
         nxt = K.next_step(K.steps(st))
         self.assertEqual((nxt.key, nxt.button), ("tracks", "Make 2 copies"))
         self.assertIn("2 need a copy", nxt.text)
 
     def test_nothing_needs_a_copy_goes_straight_to_the_main_stick(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY), item(C.READY)],
+        st = State(["Warmup"], 2, items=[item(C.READY), item(C.READY)],
                      apps="rekordbox and Engine DJ")
         self.assertEqual(statuses(st)["tracks"], K.DONE)
         nxt = K.next_step(K.steps(st))
@@ -63,7 +90,7 @@ class Steps(unittest.TestCase):
         self.assertEqual(K.current(K.steps(st)), "main")
 
     def test_a_main_stick_that_fails_leaves_the_backup_open_to_write(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], direct=True,
+        st = State(["Warmup"], 2, items=[item(C.READY)], direct=True,
                      main=stick(False))
         self.assertEqual(statuses(st)["main"], K.NEXT)
         self.assertEqual(statuses(st)["backup"], K.NEXT)
@@ -71,7 +98,7 @@ class Steps(unittest.TestCase):
         self.assertEqual(K.current(K.steps(st)), "main")
 
     def test_for_pioneer_players_sortero_writes_the_main_stick(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], apps="rekordbox", direct=True)
+        st = State(["Warmup"], 2, items=[item(C.READY)], apps="rekordbox", direct=True)
         nxt = step(st, "main")
         self.assertEqual((nxt.status, nxt.button), (K.NEXT, "Write the main stick…"))
         self.assertEqual(nxt.title, "Main stick")
@@ -81,7 +108,7 @@ class Steps(unittest.TestCase):
         self.assertEqual(step(st, "main").status, K.DONE)
 
     def test_for_denon_players_too_sortero_writes_both_libraries(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], apps="rekordbox or Engine DJ",
+        st = State(["Warmup"], 2, items=[item(C.READY)], apps="rekordbox or Engine DJ",
                      direct=True)
         self.assertIn("writes the libraries Pioneer and Denon players read",
                       step(st, "main").text)
@@ -89,17 +116,17 @@ class Steps(unittest.TestCase):
         self.assertIn("writes the library Denon players read", step(st, "main").text)
 
     def test_a_backup_from_an_earlier_session_still_leaves_the_main_stick_to_write(self):
-        st = K.State(["Warmup"], 2, direct=True, earlier=time.time() - 60,
+        st = State(["Warmup"], 2, direct=True, earlier=time.time() - 60,
                      backup_check=stick(True, "BACKUP"))
         self.assertEqual(step(st, "main").button, "Write the main stick…")
 
     def test_after_making_the_xml_check_the_main_stick(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], xml_path="/lib/x.xml")
+        st = State(["Warmup"], 2, items=[item(C.READY)], xml_path="/lib/x.xml")
         nxt = K.next_step(K.steps(st))
         self.assertEqual((nxt.key, nxt.button), ("main", "Check the main stick…"))
 
     def test_a_main_stick_that_fails_says_so_calmly(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], xml_path="/x", main=stick(False))
+        st = State(["Warmup"], 2, items=[item(C.READY)], xml_path="/x", main=stick(False))
         main = step(st, "main")
         self.assertEqual(main.status, K.NEXT)
         self.assertTrue(main.text.startswith("Not ready yet: 1 thing to fix."))
@@ -108,20 +135,20 @@ class Steps(unittest.TestCase):
         self.assertNotIn("NOT", main.text)
 
     def test_main_stick_passes_so_gig_ready_opens_and_the_backup_is_optional(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], xml_path="/x", main=stick(True))
+        st = State(["Warmup"], 2, items=[item(C.READY)], xml_path="/x", main=stick(True))
         self.assertEqual(statuses(st)["main"], K.DONE)
         self.assertEqual(statuses(st)["ready"], K.DONE)
         self.assertTrue(K.ready(st))
         ready = step(st, "ready").text
         self.assertTrue(ready.startswith("GIG READY."))
         self.assertIn("“MAIN” checked", ready)
-        self.assertIn("A backup stick is optional: step 5.", ready)
+        self.assertIn("A backup stick is optional: step 6.", ready)
         self.assertEqual(K.next_step(K.steps(st)).key, "backup")
         self.assertEqual(K.current(K.steps(st)), "ready")
         self.assertEqual(step(st, "backup").title, "Backup stick (optional)")
 
     def test_both_sticks_checked(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], xml_path="/x", main=stick(True),
+        st = State(["Warmup"], 2, items=[item(C.READY)], xml_path="/x", main=stick(True),
                      backup_check=stick(True, "BACKUP", "3 tracks in 1 folder"))
         self.assertEqual(set(statuses(st).values()), {K.DONE})
         self.assertIsNone(K.next_step(K.steps(st)))
@@ -130,14 +157,14 @@ class Steps(unittest.TestCase):
         self.assertIn("Eject both sticks", step(st, "ready").text)
 
     def test_a_backup_check_that_fails(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], main=stick(True),
+        st = State(["Warmup"], 2, items=[item(C.READY)], main=stick(True),
                      backup_check=stick(False, "BACKUP"))
         b = step(st, "backup")
         self.assertEqual((b.status, b.button), (K.NEXT, "Write the backup again…"))
         self.assertEqual(statuses(st)["ready"], K.DONE)      # the backup isn't required
 
     def test_skipping_the_main_stick_makes_the_folders_stick_the_one(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], direct=True, skip_main=True)
+        st = State(["Warmup"], 2, items=[item(C.READY)], direct=True, skip_main=True)
         main = step(st, "main")
         self.assertEqual((main.status, main.button), (K.DONE, None))
         self.assertIn("Skipped", main.text)
@@ -149,7 +176,7 @@ class Steps(unittest.TestCase):
         self.assertEqual(K.current(K.steps(st)), "backup")
 
     def test_a_folders_stick_alone_is_gig_ready(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], skip_main=True,
+        st = State(["Warmup"], 2, items=[item(C.READY)], skip_main=True,
                      backup_check=stick(True, "BACKUP", "3 tracks in 1 folder"))
         self.assertTrue(K.ready(st))
         self.assertEqual(K.current(K.steps(st)), "ready")
@@ -160,33 +187,33 @@ class Steps(unittest.TestCase):
         self.assertIn("Folders stick “BACKUP”", step(st, "backup").text)
 
     def test_a_failed_folders_stick_isnt_ready(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY)], skip_main=True,
+        st = State(["Warmup"], 2, items=[item(C.READY)], skip_main=True,
                      backup_check=stick(False, "BACKUP"))
         self.assertFalse(K.ready(st))
         self.assertEqual(statuses(st)["ready"], K.WAITING)
         self.assertEqual(step(st, "backup").button, "Write the folders stick again…")
 
     def test_skipping_waits_for_the_tracks_like_everything_else(self):
-        st = K.State(["Warmup"], 2, skip_main=True)
+        st = State(["Warmup"], 2, skip_main=True)
         self.assertEqual(statuses(st)["main"], K.WAITING)
         self.assertEqual(statuses(st)["backup"], K.WAITING)
 
     def test_checked_in_an_earlier_session(self):
         then = time.time() - 3600
-        st = K.State(["Warmup"], 2, main=stick(True), earlier=then)
+        st = State(["Warmup"], 2, main=stick(True), earlier=then)
         self.assertEqual(statuses(st)["tracks"], K.DONE)
         self.assertIn("Done earlier", step(st, "tracks").text)
         self.assertEqual(statuses(st)["ready"], K.DONE)
 
     def test_copied_tracks_still_count_as_needing_a_copy(self):
-        st = K.State(["Warmup"], 2, items=[item(C.READY), item(C.CONVERTED)], copied=True)
+        st = State(["Warmup"], 2, items=[item(C.READY), item(C.CONVERTED)], copied=True)
         tracks = step(st, "tracks")
         self.assertEqual(tracks.status, K.DONE)
         self.assertIn("1 needs a copy", tracks.text)
         self.assertIn("1 copy ready", tracks.text)
 
     def test_waiting_steps_are_just_a_title(self):
-        for s in K.steps(K.State()):
+        for s in K.steps(State()):
             if s.status == K.WAITING:
                 self.assertEqual(s.text, "", s.key)
 

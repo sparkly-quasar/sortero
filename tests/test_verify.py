@@ -596,6 +596,31 @@ class DiskTools(unittest.TestCase):
         v = disks.parse_diskutil(dict(vol, FilesystemName="ExFAT"), guid, two, "/Volumes/GIG")
         self.assertEqual((v.file_system, v.scheme, v.partitions), (P.EXFAT, disks.GPT, 2))
 
+    def test_a_usb_stick_is_a_stick_and_a_disk_image_isnt(self):
+        vol = {"FilesystemName": "MS-DOS FAT32", "ParentWholeDisk": "disk4",
+               "BusProtocol": "USB"}
+        disk = {"Internal": False, "RemovableMedia": True}
+        stick = disks.parse_diskutil(vol, disk, {}, "/Volumes/GIG")
+        self.assertEqual(stick.bus, "USB")
+        self.assertTrue(stick.is_stick)
+        # macOS calls a mounted disk image removable and not internal
+        image = disks.parse_diskutil(dict(vol, BusProtocol="Disk Image"), disk, {},
+                                     "/Volumes/Installer")
+        self.assertFalse(image.is_stick)
+        self.assertFalse(disks.Volume("/", internal=True, removable=False).is_stick)
+        self.assertFalse(disks.Volume("/Volumes/X", error="gone").is_stick)
+
+    def test_the_volumes_plugged_in_without_the_system_disk(self):
+        import sys
+        if sys.platform != "darwin":
+            self.skipTest("looks in /Volumes on a Mac")
+        names = {"/Volumes": ["Macintosh HD", "GIG", ".hidden", "Notmounted"]}
+        found = disks.mounted(listdir=lambda top: names[top],
+                              ismount=lambda p: not p.endswith("Notmounted"))
+        self.assertIn("/Volumes/GIG", found)
+        self.assertNotIn("/Volumes/.hidden", found)
+        self.assertNotIn("/Volumes/Notmounted", found)
+
     def test_diskutil_is_asked_the_way_it_answers(self):
         # -plist straight after the verb; at the end diskutil prints its usage and
         # the stick check silently learned nothing about the disk.

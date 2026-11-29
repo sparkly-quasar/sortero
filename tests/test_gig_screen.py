@@ -217,5 +217,34 @@ class PlaylistTabs(GigWindow):
         self.assertNotIn(mix.key, {s.key for s in sources.added()})
 
 
+class EarlierChecks(GigWindow):
+    """A stick checked in an earlier session only counts for the same tracks."""
+
+    def test_a_swapped_song_isnt_the_same_set(self):
+        from sortero import playlists
+        from sortero.gig import sources
+        picker = self.gig.picker
+        before = list(picker.chosen)
+        self.addCleanup(lambda: (setattr(picker, "chosen", before),
+                                 settings.set("gig_playlists", before)))
+        a, b, c = (os.path.join(self.root, f"{x}.mp3") for x in "abc")
+        for p in (a, b, c):
+            open(p, "wb").close()
+        playlists.write(self.root, "Tonight", [a, b])
+        self.addCleanup(lambda: os.remove(os.path.join(
+            playlists.playlist_dir(self.root), "Tonight.m3u8")))
+        picker.load()
+        key = sources.Source(sources.SORTERO, playlists.playlist_dir(self.root),
+                             "Tonight").key
+        picker.chosen = [key]
+        same = self.gig._signature()
+        picker.load()
+        self.assertEqual(self.gig._signature(), same)      # read again, nothing changed
+        playlists.write(self.root, "Tonight", [a, c])       # one song swapped
+        picker.load()
+        self.assertEqual(picker.track_count(), 2)
+        self.assertNotEqual(self.gig._signature(), same)
+
+
 if __name__ == "__main__":
     unittest.main()

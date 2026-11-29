@@ -22,7 +22,7 @@ are always listed. Others are added from Gig prep and remembered:
 Each is read again whenever it's used, so a playlist changed in the app that
 made it is picked up. Nothing here ever writes to any of them.
 """
-import collections, os, plistlib, re, sqlite3, sys, urllib.parse
+import collections, hashlib, os, plistlib, re, sqlite3, sys, urllib.parse
 import xml.parsers.expat
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -652,6 +652,31 @@ def count(src, root=None):
     except navidrome.NavidromeError as e:
         raise SourceError(str(e)) from e
     raise SourceError(f"“{src.name}” has been deleted from Navidrome.")
+
+
+def measure(src, root=None):
+    """(how many tracks, a fingerprint of which tracks) for a playlist. The
+    fingerprint changes when its tracks do, even when the count doesn't (one
+    song swapped for another), so a stick checked for the old tracks isn't
+    taken as checked for the new. For Navidrome it comes from the list of
+    playlists, as count() does: the count, total length and when the server
+    last changed or worked out the playlist."""
+    if src.kind == NAVIDROME:
+        try:
+            for p in navidrome.client(src.path).playlists():
+                if p["id"] == src.ref[0]:
+                    return p["songCount"], (f'{p["songCount"]}:{p.get("duration", 0)}:'
+                                            f'{p.get("changed", "")}')
+        except navidrome.NavidromeError as e:
+            raise SourceError(str(e)) from e
+        raise SourceError(f"“{src.name}” has been deleted from Navidrome.")
+    found = tracks(src, root)
+    return len(found), fingerprint(found)
+
+
+def fingerprint(paths):
+    """A short fingerprint of a list of paths, in order."""
+    return hashlib.sha1("\n".join(paths).encode("utf-8", "surrogateescape")).hexdigest()[:16]
 
 
 def _navidrome_tracks(src, root):

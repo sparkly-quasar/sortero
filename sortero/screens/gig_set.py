@@ -73,6 +73,62 @@ def _tool_row(parent):
     return row
 
 
+def flow_rows(widths, room, gap):
+    """Which line each button goes on, so none is cut off: as many as fit on
+    a line, in order, and the rest on the next. A button wider than the room
+    still gets a line of its own."""
+    out, line, x = [], 0, 0
+    for w in widths:
+        if x and x + w > room:
+            line, x = line + 1, 0
+        out.append(line)
+        x += w + gap
+    return out
+
+
+def _flow(row, make, gap):
+    """Lay buttons out left to right in row, wrapping to a new line when the
+    row is too narrow for them all (the Disk tab in a half-width column).
+    make(parent) builds the buttons; each line is a frame of its own, so a
+    wide button on one line doesn't push the others along."""
+    lines_f = []
+
+    def line(n):
+        while len(lines_f) <= n:
+            f = tk.Frame(row)
+            ui.paint(f, bg="card")
+            lines_f.append(f)
+        return lines_f[n]
+
+    line(0)
+    # The buttons belong to the row, so they can be packed into any line
+    # (Tk packs a widget only inside its parent or something within it)
+    buttons = make(row)
+    shown = [None]
+
+    def place(event=None):
+        room = row.winfo_width()
+        if room <= 1:
+            return
+        lines = flow_rows([b.winfo_reqwidth() for b in buttons], room, gap)
+        if lines == shown[0]:
+            return          # only lay out again when the wrapping changes
+        shown[0] = lines
+        for f in lines_f:
+            f.pack_forget()
+        for b, n in zip(buttons, lines):
+            b.pack_forget()
+            b.pack(in_=line(n), side="left", padx=(0, gap))
+            b.lift()            # above the line frame, which was made after it
+        for n in sorted(set(lines)):
+            line(n).pack(fill="x", pady=(0 if n == 0 else 4, 0))
+    for b in buttons:
+        b.pack(in_=lines_f[0], side="left", padx=(0, gap))
+        b.lift()
+    lines_f[0].pack(fill="x")
+    row.bind("<Configure>", place, add="+")
+
+
 class AppTab(tk.Frame):
     """One app's playlists (Mixxx, rekordbox, Navidrome, the Music app), read when
     the tab is first opened. Ticking one puts it at the end of the set."""
@@ -340,10 +396,12 @@ class SetPicker(tk.Frame):
         self.tab["disk"] = disk
         bar = _tool_row(disk)
         bar.pack(fill="x", pady=(6, 4))
-        for text, command in (("Playlist files…", self.add_m3u_files),
-                              ("Watch a folder…", self.add_m3u_folder),
-                              ("A folder of tracks…", self.add_track_folder)):
-            ttk.Button(bar, text=text, command=command).pack(side="left", padx=(0, ui.GAP))
+        # wraps onto a second line in a narrow window, rather than cutting a button off
+        _flow(bar, lambda parent: [ttk.Button(parent, text=text, command=command)
+                                   for text, command in (
+            ("Playlist files…", self.add_m3u_files),
+            ("Watch a folder…", self.add_m3u_folder),
+            ("A folder of tracks…", self.add_track_folder))], ui.GAP)
         self.search_var = tk.BooleanVar(value=sources.searching_collection())
         ttk.Checkbutton(disk, text="Find playlist files anywhere in my collection",
                         variable=self.search_var, command=self.toggle_search).pack(

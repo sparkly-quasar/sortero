@@ -76,6 +76,7 @@ class SetDesigner(unittest.TestCase):
         self.sd.light_keys.set(False)
         self.sd.journey_on.set(False)
         self.sd.stages = None
+        self.sd.open_tab("lists")
         self.sd._changed(keep_undo=False)
 
     # ---------------------------------------------------------- helpers
@@ -171,6 +172,63 @@ class SetDesigner(unittest.TestCase):
         words = [self.sd.set_tv.set(i, "blend") for i in self.sd.set_tv.get_children()]
         self.assertEqual(words, ["", "Smooth", "Clash"])
         self.assertIn("1 rough blend", self.sd.set_label.cget("text"))
+
+    def test_the_arc_marks_the_same_blends_as_the_list(self):
+        for t in (("Ana Lusk", "Harbour"), ("Ana Lusk", "Slow Tide"), ("Halden Voss", "Subgrid")):
+            self.sd.add(self.rec(*t))
+        self.assertEqual([r.title for r in self.sd.arc.recs], self.titles())
+        self.assertEqual(self.sd.arc.words, ["Smooth", "Clash"])
+        # Key matters less changes the arc with the list
+        self.sd.light_keys.set(True)
+        self.sd._style_changed()
+        words = [self.sd.set_tv.set(i, "blend") for i in self.sd.set_tv.get_children()]
+        self.assertEqual(self.sd.arc.words, words[1:])
+
+    def test_dragging_a_block_moves_the_track(self):
+        for t in (("Ana Lusk", "Harbour"), ("Ana Lusk", "Slow Tide"), ("Halden Voss", "Subgrid")):
+            self.sd.add(self.rec(*t))
+        self.sd.move_to(0, 2)                   # what dropping block #1 after #3 does
+        self.assertEqual(self.titles(), ["Slow Tide", "Subgrid", "Harbour"])
+        self.assertEqual(self.sd.set_tv.selection(), ("2",))
+        self.assertEqual([r.title for r in self.sd.arc.recs], self.titles())
+        self.assertEqual(self.sd.arc.words, [self.sd.set_tv.set(i, "blend")
+                                             for i in ("1", "2")])
+        self.sd.move_to(2, 2)                   # dropped where it was
+        self.assertEqual(self.titles(), ["Slow Tide", "Subgrid", "Harbour"])
+
+    def test_the_arc_has_its_own_tab(self):
+        for t in (("Ana Lusk", "Harbour"), ("Halden Voss", "Subgrid")):
+            self.sd.add(self.rec(*t))
+        self.sd.open_tab("arc")
+        self.app.update()
+        self.assertTrue(self.sd.arc_page.winfo_ismapped() or
+                        self.sd.arc_page.winfo_manager() == "pack")
+        self.assertEqual(self.sd.lists_page.winfo_manager(), "")
+        self.assertIn("2 tracks", self.sd.arc_label.cget("text"))
+        self.sd._arc_pick(1)
+        self.app.update()
+        self.assertIn("Into #2 from #1: Clash", self.sd.arc_note.cget("text"))
+        self.assertEqual(str(self.sd.earlier_btn.cget("state")), "normal")
+        self.assertEqual(str(self.sd.later_btn.cget("state")), "disabled")
+        self.sd.open_tab("lists")
+        self.assertEqual(self.sd.arc_page.winfo_manager(), "")
+
+    def test_colours_tk_knows_come_back_as_hex(self):
+        from sortero import ui
+        self.assertEqual(ui.hex_of(self.app, "#1d1d1f"), "#1d1d1f")
+        self.assertEqual(ui.hex_of(self.app, "white"), "#ffffff")
+        self.assertRegex(ui.hex_of(self.app, ui.c("card")), r"^#[0-9a-f]{6}$")
+
+    def test_clicking_a_block_selects_the_track(self):
+        for t in (("Ana Lusk", "Harbour"), ("Halden Voss", "Subgrid")):
+            self.sd.add(self.rec(*t))
+        self.sd._arc_pick(1)
+        self.app.update()
+        self.assertEqual(self.sd.set_tv.selection(), ("1",))
+        self.assertEqual(self.sd.arc.selected, {1})
+        self.assertIn("Into #2 from #1: Clash", self.sd.blend_note.cget("text"))
+        self.assertEqual(self.loaded(), "Halden Voss - Subgrid.mp3")
+        self.assertEqual(self.titles(), ["Harbour", "Subgrid"])      # it only shows
 
     def test_order_then_undo(self):
         for t in (("Kepler Vale", "Ninth Hour"), ("Dagny Holt", "Fracture Line"),

@@ -23,7 +23,12 @@ Order set puts the whole set in its smoothest order, along an energy shape,
 or along the genre journey, and Undo order puts it back. Save as playlist writes it to _Playlists, where History
 can undo it; Send to Gig prep does that and adds it to the gig set.
 
-Below both lists, a player: whatever you last picked in either list, from
+A second tab, Arc, draws the same set as it plays (screens/set_arc.py): a
+block per track, coloured by key, with the energy as a line over them and a
+mark under each join, from the same blends as the Blend column. Clicking a
+block selects that track; dragging it moves the track.
+
+Below both tabs, a player: whatever you last picked in either list, from
 the body of the track, with jumps to the intro and the outro, so a fit is
 heard and not only read. Picking the next track while one plays plays that
 one instead, so you can go down the suggestions listening.
@@ -39,6 +44,7 @@ from ..common import fold
 from ..gig import sources
 from ..transport import Transport
 from .base import Screen, APP
+from .set_arc import SetArc
 
 SET_COLUMNS = [("n", "#", 32), ("track", "Track", 150), ("key", "Key", 42),
                ("bpm", "BPM", 48), ("energy", "Energy", 56), ("blend", "Blend", 62)]
@@ -179,6 +185,12 @@ class SetDesignerScreen(Screen):
                "your set to see why: the note under the set takes the blend into it part "
                "by part. Where two tracks don't blend, Find a bridge looks for one track, "
                "or two, to play in between.\n\n"
+               "The Arc tab draws the same set as it plays: a block per track, as long "
+               "as it plays and coloured by its key, with the energy as a line over "
+               "them, so the set's shape shows at a glance. Under each join, a ✓ where "
+               "it blends and an amber mark where it's rough or a clash, the same as "
+               "the Blend column. Click a block to see how it blends, and drag it to "
+               "move the track.\n\n"
                "Key matters less is for percussive, drone-led music, where keys rarely "
                "fight and analysers often guess them: tempo and energy count for more, "
                "and unrelated keys alone don't make a clash.\n\n"
@@ -205,7 +217,15 @@ class SetDesignerScreen(Screen):
         self.stages = None              # the journey set by hand, or None to read the set's
         self.fits = []                  # the blends in the set, as last shown
 
-        top = ttk.Frame(self)
+        # Two tabs: the lists (the set, and what fits next) and the arc (the set
+        # drawn as it plays). How blends are judged and the player are shared.
+        self.tab = "lists"
+        self.tabs = ui.StepTabs(self, self.open_tab)
+        self.tabs.pack(fill="x", pady=(0, ui.GAP))
+        lists = self.lists_page = ttk.Frame(self)
+        arc_page = self.arc_page = ttk.Frame(self)
+
+        top = ttk.Frame(lists)
         top.pack(fill="x", pady=(0, ui.GAP))
         ttk.Label(top, text="Search").pack(side="left")
         self.search_var = tk.StringVar()
@@ -258,7 +278,28 @@ class SetDesignerScreen(Screen):
         # mustn't change what you're listening to: only your own pick does.
         self._auto = {}
 
-        panes = self.panes = ttk.Panedwindow(self, orient="horizontal")
+        # ---- the arc's tab: the set as it plays, and what can be done to it there
+        ahead = ttk.Frame(arc_page)
+        ahead.pack(fill="x", pady=(0, ui.GAP))
+        ttk.Label(ahead, text="Your set", font=ui.STRONG).pack(side="left")
+        self.arc_label = ttk.Label(ahead, style="Muted.TLabel")
+        self.arc_label.pack(side="left", padx=(ui.GAP, 0))
+        self.arc = SetArc(arc_page, self._arc_pick, self.move_to)
+        self.arc.pack(fill="x")
+        self.arc.cv.bind("<space>", lambda e: self.play_pause())
+        aedit = ttk.Frame(arc_page)
+        aedit.pack(fill="x", pady=(ui.SECTION, 0))
+        self.earlier_btn = ttk.Button(aedit, text="Move earlier", command=lambda: self.move(-1))
+        self.later_btn = ttk.Button(aedit, text="Move later", command=lambda: self.move(1))
+        self.arc_remove_btn = ttk.Button(aedit, text="Remove", command=self.remove)
+        for b in (self.earlier_btn, self.later_btn, self.arc_remove_btn):
+            b.pack(side="left", padx=(0, ui.GAP))
+        self.arc_bridge_btn = ttk.Button(aedit, text="Find a bridge", command=self.find_bridge)
+        self.arc_bridge_btn.pack(side="right")
+        self.arc_note = ui.WrapLabel(arc_page, style="Muted.TLabel")
+        self.arc_note.pack(fill="x", pady=(4, 0))
+
+        panes = self.panes = ttk.Panedwindow(lists, orient="horizontal")
         panes.pack(fill="both", expand=True)
         # Each table asks for the sum of its columns, and the pane gives the set
         # only what the suggestions leave, which cut the set's columns off. So
@@ -279,6 +320,10 @@ class SetDesignerScreen(Screen):
         self.set_label.pack(side="left", padx=(ui.GAP, 0))
         ui.link(head, START, self.start_from_playlist).pack(side="right", padx=(0, ui.GAP))
         f, self.set_tv = ui.tree(left, SET_COLUMNS, height=12)
+        # The buttons and notes under the set are packed first, at the bottom, so
+        # in a short window the table gives up rows, not the buttons.
+        below = ttk.Frame(left)
+        below.pack(side="bottom", fill="x")
         f.pack(fill="both", expand=True, padx=(0, ui.GAP))
         self.set_tv.tag_configure("weak", foreground=ui.c("warn"))
         self.set_tv.bind("<<TreeviewSelect>>", lambda e: self._set_selected())
@@ -288,7 +333,7 @@ class SetDesignerScreen(Screen):
         self.set_tv.bind("<Alt-Down>", lambda e: self.move(1) or "break")
         self._listens(self.set_tv)
 
-        edit = ttk.Frame(left)
+        edit = ttk.Frame(below)
         edit.pack(fill="x", pady=(ui.GAP, 0), padx=(0, ui.GAP))
         self.up_btn = ttk.Button(edit, text="Move up", command=lambda: self.move(-1))
         self.down_btn = ttk.Button(edit, text="Move down", command=lambda: self.move(1))
@@ -297,10 +342,10 @@ class SetDesignerScreen(Screen):
             b.pack(side="left", padx=(0, ui.GAP))
         self.bridge_btn = ttk.Button(edit, text="Find a bridge", command=self.find_bridge)
         self.bridge_btn.pack(side="right")
-        self.blend_note = ui.WrapLabel(left, style="Muted.TLabel")
+        self.blend_note = ui.WrapLabel(below, style="Muted.TLabel")
         self.blend_note.pack(fill="x", pady=(4, 0), padx=(0, ui.GAP))
 
-        order = ttk.Frame(left)
+        order = ttk.Frame(below)
         order.pack(fill="x", pady=(ui.GAP, 0), padx=(0, ui.GAP))
         self.shape_var = tk.StringVar(value=nextup.SHAPES["smooth"])
         ttk.Combobox(order, textvariable=self.shape_var, state="readonly", width=17,
@@ -313,26 +358,29 @@ class SetDesignerScreen(Screen):
         self.undo_btn = ttk.Button(order, text="Undo order", command=self.undo_order,
                                    state="disabled")
         self.undo_btn.pack(side="left", padx=(ui.GAP, 0))
-        self.order_note = ttk.Label(left, style="Muted.TLabel")
+        self.order_note = ttk.Label(below, style="Muted.TLabel")
         self.order_note.pack(fill="x", pady=(4, 0))
 
         # ---- what fits next
         self.next_label = ttk.Label(right, font=ui.STRONG)
         self.next_label.pack(fill="x", pady=(0, 2), padx=(ui.GAP, 0))
         f, self.next_tv = ui.tree(right, NEXT_COLUMNS, height=12, selectmode="browse")
+        below = ttk.Frame(right)
+        below.pack(side="bottom", fill="x")
         f.pack(fill="both", expand=True, padx=(ui.GAP, 0))
         self.next_tv.tag_configure("weak", foreground=ui.c("warn"))
         self.next_tv.bind("<<TreeviewSelect>>", lambda e: self._next_selected())
         self.next_tv.bind("<Double-1>", lambda e: self.add_selected())
         self.next_tv.bind("<Return>", lambda e: self.add_selected())
         self._listens(self.next_tv)
-        add = ttk.Frame(right)
+        add = ttk.Frame(below)
         add.pack(fill="x", pady=(ui.GAP, 0), padx=(ui.GAP, 0))
         self.add_btn = ttk.Button(add, text="Add to set", command=self.add_selected)
         self.add_btn.pack(side="left")
-        self.why = ui.WrapLabel(right, style="Muted.TLabel")
+        self.why = ui.WrapLabel(below, style="Muted.TLabel")
         self.why.pack(fill="x", pady=(4, 0), padx=(ui.GAP, 0))
 
+        self.open_tab(self.tab)
         self.bar.set_primary("Save as playlist…", self.save, state="disabled")
         self.bar.set_more([(SEND, self.send_to_gig), None,
                            (START, self.start_from_playlist), (CLEAR, self.clear)])
@@ -344,7 +392,21 @@ class SetDesignerScreen(Screen):
     def shown(self):
         self._load()
         self._show_set()
-        self.search.focus_set()
+        if self.tab == "lists":
+            self.search.focus_set()
+
+    def open_tab(self, key):
+        """Show the lists, or the arc. Both show the same set."""
+        self.tab = key
+        for k, page in (("lists", self.lists_page), ("arc", self.arc_page)):
+            if k == key:
+                page.pack(fill="both", expand=True)
+            else:
+                page.pack_forget()
+        self.tabs.show([("lists", "Set and suggestions", "text", key == "lists", True),
+                        ("arc", "Arc", "text", key == "arc", True)])
+        if key == "arc":
+            self.arc.cv.focus_set()
 
     def hidden(self):
         self.player.stop()          # nothing keeps playing behind another screen
@@ -486,40 +548,62 @@ class SetDesignerScreen(Screen):
                 parts.append(f"{weak} rough {'blend' if weak == 1 else 'blends'}"
                              + (f" ({why})" if why else ""))
             self.set_label.configure(text=", ".join(parts))
+            self.arc_label.configure(text=", ".join(parts))
         else:
             self.set_label.configure(text="empty")
+            self.arc_label.configure(text="empty")
         if select is not None and 0 <= select < len(self.set):
             self._select_quietly(tv, str(select))
         self._show_journey()
         self._sync()
         self._show_blend()
+        self._show_arc()
         self.refresh_next()
+
+    def _show_arc(self):
+        words = [blend_word(f) for f in self.fits]
+        self.arc.show(self.set, self.fits, words,
+                      [int(i) for i in self.set_tv.selection()])
+
+    def _arc_pick(self, i):
+        """A block in the arc was clicked: select that track in the set, as a
+        click in the list would."""
+        if not 0 <= i < len(self.set):
+            return
+        tv, iid = self.set_tv, str(i)
+        self._by_hand(tv)
+        tv.selection_set(iid)
+        tv.focus(iid)
+        tv.see(iid)
 
     def _set_selected(self):
         self.bridging = None
         self._sync()
         self._show_blend()
+        self._show_arc()
         self._picked(self.set_tv, lambda iid: self.set[int(iid)]
                      if int(iid) < len(self.set) else None)
         self.refresh_next()
 
     def _show_blend(self):
-        """Under the set: how the selected track blends from the one before."""
+        """Under the set, and under the arc: how the selected track blends from
+        the one before."""
+        for note in (self.blend_note, self.arc_note):
+            note.configure(text=self._blend_text())
+
+    def _blend_text(self):
         i = self._selected_index()
         if i is None or i >= len(self.set):
-            self.blend_note.configure(
-                text="Click a track to see how it blends from the one before." if
-                len(self.set) > 1 else "")
-            return
+            return ("Click a track to see how it blends from the one before." if
+                    len(self.set) > 1 else "")
         if i == 0:
-            self.blend_note.configure(text=f"#1 opens the set.")
-            return
+            return "#1 opens the set."
         f = self.fits[i - 1]
         word = blend_word(f)
         text = f"Into #{i + 1} from #{i}: {word}. {explain(f, self.set[i - 1], self.set[i])}"
         if word in ("Rough", "Clash"):
             text += " Find a bridge looks for a track to play between them."
-        self.blend_note.configure(text=text)
+        return text
 
     def _sync(self):
         i = self._selected_index()
@@ -528,6 +612,10 @@ class SetDesignerScreen(Screen):
         self.down_btn.configure(state="normal" if i is not None and i < n - 1 else "disabled")
         self.remove_btn.configure(state="normal" if i is not None else "disabled")
         self.bridge_btn.configure(state="normal" if i and i < n else "disabled")
+        for a, b in ((self.earlier_btn, self.up_btn), (self.later_btn, self.down_btn),
+                     (self.arc_remove_btn, self.remove_btn),
+                     (self.arc_bridge_btn, self.bridge_btn)):
+            a.configure(state=b.cget("state"))
         self.order_btn.configure(state="normal" if n >= 3 else "disabled")
         self.bar.set_primary("Save as playlist…", self.save,
                              state="normal" if n else "disabled")
@@ -568,6 +656,13 @@ class SetDesignerScreen(Screen):
         if j is None or not 0 <= j < len(self.set):
             return
         self.set[i], self.set[j] = self.set[j], self.set[i]
+        self._changed(select=j)
+
+    def move_to(self, i, j):
+        """Move track i so it plays at index j: a block dragged in the arc."""
+        if i == j or not (0 <= i < len(self.set) and 0 <= j < len(self.set)):
+            return
+        self.set.insert(j, self.set.pop(i))
         self._changed(select=j)
 
     def clear(self):
@@ -761,6 +856,8 @@ class SetDesignerScreen(Screen):
         def done(found):
             if found is None or self._selected_index() != i:
                 return
+            if self.tab != "lists":
+                self.open_tab("lists")      # the bridges show in the suggestions
             self._show_bridges(i, found)
 
         self.app.task.run(work, done, "Looking for a bridge")

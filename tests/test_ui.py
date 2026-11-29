@@ -67,5 +67,22 @@ class ShiftArrows(unittest.TestCase):
         self.assertEqual(self.tv.selection(), ("1", "2", "3", "4", "5"))
 
 
+class DeckColours(unittest.TestCase):
+    """Colours for drawing: the key wheel, and mixing two colours."""
+
+    def test_keys_round_the_wheel(self):
+        self.assertRegex(ui.key_colour("6A"), r"^#[0-9a-f]{6}$")
+        self.assertEqual(ui.key_colour("6a"), ui.key_colour("6A"))
+        self.assertNotEqual(ui.key_colour("6A"), ui.key_colour("7A"))
+        self.assertNotEqual(ui.key_colour("6A"), ui.key_colour("6B"))
+        for bad in (None, "", "13A", "0B", "Am", "6C"):
+            self.assertIsNone(ui.key_colour(bad), bad)
+
+    def test_blend(self):
+        self.assertEqual(ui.blend("#000000", "#ffffff", 0), "#000000")
+        self.assertEqual(ui.blend("#000000", "#ffffff", 1), "#ffffff")
+        self.assertEqual(ui.blend("#204060", "#a0c0e0", 0.5), "#6080a0")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ here (Muted.TLabel and friends) and repaint for free.
 The module attributes (TITLE, MUTED...) hold safe fallbacks until setup() runs,
 so a dialog built without the main window still draws.
 """
-import sys
+import colorsys, re, sys
 import tkinter as tk
 from tkinter import ttk, font as tkfont
 
@@ -39,6 +39,7 @@ PALETTES = {
         "banner": "#9a5b00", "on_banner": "#ffffff",
         "window": "#f5f5f7", "sidebar": "#e8e8ec", "card": "#ffffff",
         "border": "#d6d6db", "select": "#cddcf2", "on_select": "#1d1d1f",
+        "tab": "#0a62c9",
     },
     "dark": {
         "text": "#f2f2f7", "muted": "#a1a1a6", "faint": "#7c7c80",
@@ -46,6 +47,7 @@ PALETTES = {
         "banner": "#8a5a00", "on_banner": "#ffffff",
         "window": "#1e1e1e", "sidebar": "#262626", "card": "#2c2c2e",
         "border": "#3d3d40", "select": "#3f638b", "on_select": "#ffffff",
+        "tab": "#5aa9ff",
     },
 }
 # macOS dynamic colours: they follow the appearance by themselves
@@ -61,6 +63,7 @@ MAC_DYNAMIC = {
 
 _root = None
 _mode = "light"
+_listeners = []        # called after the look changes
 _painted = {}          # {widget path: (widget, {option: role})}
 _fonts = []            # keep named fonts alive
 
@@ -151,9 +154,20 @@ def _watch():
             _mode = mode
             _style()
             repaint()
+            for fn in list(_listeners):
+                try:
+                    fn()
+                except tk.TclError:
+                    pass
         _root.after(2000, _watch)
     except tk.TclError:
         pass                # window gone
+
+
+def on_change(fn):
+    """Call fn() whenever the look changes, for colours a widget keeps itself,
+    such as what's drawn on a Canvas."""
+    _listeners.append(fn)
 
 
 def paint(widget, **roles):
@@ -190,6 +204,39 @@ def repaint():
         except tk.TclError:
             pass
         del _painted[key]
+
+
+# ---------------------------------------------------------------- deck colours
+def key_colour(camelot):
+    """The colour for a Camelot key such as '6A' or '11B', or None.
+
+    Each of the 12 numbers gets a hue a twelfth of the way round, so keys that
+    mix well (next to each other on the wheel) have colours that sit together.
+    B keys are a little lighter than A keys, as on most key wheels.
+    """
+    m = re.match(r"\s*(\d{1,2})\s*([ABab])\s*$", camelot or "")
+    if not m or not 1 <= int(m.group(1)) <= 12:
+        return None
+    hue = ((int(m.group(1)) - 1) * 30 + 165) % 360 / 360
+    light = 0.70 if m.group(2).upper() == "B" else 0.62
+    if not dark():
+        light -= 0.30
+    r, g, b = colorsys.hls_to_rgb(hue, light, 0.75)
+    return "#%02x%02x%02x" % (round(r * 255), round(g * 255), round(b * 255))
+
+
+def blend(a, b, t):
+    """Colour a mixed toward colour b by t (0 is a, 1 is b); both '#rrggbb'."""
+    pa = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+    pb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(round(x + (y - x) * t) for x, y in zip(pa, pb))
+
+
+def hex_of(widget, colour):
+    """Any colour Tk knows, macOS's own named ones included, as '#rrggbb', so
+    it can be blended."""
+    r, g, b = widget.winfo_rgb(colour)
+    return "#%02x%02x%02x" % (r >> 8, g >> 8, b >> 8)
 
 
 # ---------------------------------------------------------------- widgets
@@ -490,6 +537,49 @@ class StepCard(tk.Frame):
         paint(lk, bg="card", fg="link")
         lk.bind("<Button-1>", lambda e: command())
         return lk
+
+
+class StepTabs(tk.Frame):
+    """A row of steps across the top of a screen, as tabs: the open one in
+    bold with a line under it, the ones that can't be opened yet greyed out.
+    The screen shows only the open step below them (Set designer)."""
+
+    def __init__(self, parent, on_open):
+        super().__init__(parent, highlightthickness=0, bd=0)
+        paint(self, bg="window")
+        self.on_open = on_open
+        self.tabs = {}
+        rule = tk.Frame(self, height=1, highlightthickness=0, bd=0)
+        paint(rule, bg="border")
+        rule.pack(side="bottom", fill="x")
+        self.row = tk.Frame(self, highlightthickness=0, bd=0)
+        paint(self.row, bg="window")
+        self.row.pack(side="left", fill="x")
+
+    def show(self, steps):
+        """steps: [(key, text, tone, is_open, can_open)], in order."""
+        for key, text, tone, is_open, can_open in steps:
+            if key not in self.tabs:
+                tab = tk.Frame(self.row, highlightthickness=0, bd=0)
+                paint(tab, bg="window")
+                tab.pack(side="left", padx=(0, 4))
+                lab = tk.Label(tab, font=BODY, padx=10, pady=6)
+                lab.pack(fill="x")
+                line = tk.Frame(tab, height=3, highlightthickness=0, bd=0)
+                line.pack(side="bottom", fill="x")
+                for w in (tab, lab, line):
+                    w.bind("<Button-1>", lambda e, k=key: self._click(k))
+                self.tabs[key] = [tab, lab, line, False]
+            tab, lab, line, _ = self.tabs[key]
+            self.tabs[key][3] = can_open
+            lab.configure(text=text, font=STRONG if is_open else BODY,
+                          cursor=("pointinghand" if IS_MAC else "hand2") if can_open else "")
+            paint(lab, bg="window", fg=(tone if can_open else "faint"))
+            paint(line, bg="tab" if is_open else "window")
+
+    def _click(self, key):
+        if self.tabs[key][3]:
+            self.on_open(key)
 
 
 def tree(parent, columns, height=14, selectmode="extended"):

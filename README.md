@@ -9,12 +9,12 @@ have, and gets a USB stick ready for Pioneer and Denon players, with a check
 before you leave. Nothing is deleted, and every change can be undone. Runs on
 macOS, Windows and Linux.
 
-> **Sortero is free and open source.** If it's been useful to you, please
-> consider [buying a Supporter licence](#supporting-sortero). Sortero is an
-> independent project: I pay to build and release it, with the help of Claude
-> Code, and supporters are what keep it improving.
+> **Sortero is free and open source, and every release is a free download
+> while it's in development.** It's an independent project, built with the
+> help of Claude Code, and it still has bugs: if you find one, please
+> [open an issue](https://github.com/sparkly-quasar/sortero/issues).
 
-### ⬇️ [Try Sortero free (v0.35.6)](https://github.com/sparkly-quasar/sortero/releases/tag/v0.35.6) · [How to install](#install--update) · [What's new in v0.35.6](#whats-new-in-v0356)
+### ⬇️ [Download Sortero (latest release)](https://github.com/sparkly-quasar/sortero/releases/latest) · [How to install](#install--update) · [What's new](#whats-new-in-v0356)
 
 Ready-to-run for macOS, Windows and Linux. The app isn't code-signed, so your
 computer warns you once on first launch; [the install steps](#install--update)
@@ -773,7 +773,7 @@ explains the analysis loop. It appears once; after that Sortero opens straight
 onto To do. Reopen it any time from **Help → Setup Guide…** or Settings.
 
 **Help → Check for Updates…** compares your version against the latest GitHub
-release. If there's a newer one, a supporter's copy offers to **download,
+release. If there's a newer one, Sortero offers to **download,
 install and relaunch** in one step: Sortero fetches the build for your platform, hands the swap to a
 small helper, quits, and reopens on the new version.
 
@@ -782,8 +782,7 @@ copy aside until the new one is in place, and puts it back if the move fails —
 a failed update never leaves you without an application.
 
 Two caveats. Running from source it won't self-update, and points you at the
-new code instead; a built copy without a licence says where to get a Supporter
-licence. And macOS asks permission before one app modifies another in `/Applications`; if it's
+new code instead. And macOS asks permission before one app modifies another in `/Applications`; if it's
 refused, allow Sortero under **System Settings → Privacy & Security → App
 Management**, or keep Sortero somewhere in your home folder.
 
@@ -791,9 +790,8 @@ It can also check automatically on launch (at most once a day) — toggle that i
 Settings.
 ## What's new in v0.35.6
 
-v0.35.6 is the free download. Compared with v0.18.0, the free download before
-it, it adds what's below. The current version, **v0.40.0**, is what
-[Supporter licence](#supporting-sortero) holders get: a new
+Compared with v0.18.0, v0.35.6 adds what's below. Since then, up to the
+current version, **v0.40.0**, Sortero has gained a new
 [Set designer](#set-designer) screen that suggests what fits after each track
 in a set, from key, BPM, energy and your own playlists, says why, and puts a
 set in the order that flows best. Gig prep's main stick now carries an Engine
@@ -889,17 +887,13 @@ What's planned next is in the [roadmap](ROADMAP.md).
 
 ## Install & update
 
-There are three ways to run Sortero. All of them have every feature.
+There are two ways to run Sortero. Both have every feature.
 
-- **Try it free:** download the ready-to-run app from
-  **[v0.35.6](https://github.com/sparkly-quasar/sortero/releases/tag/v0.35.6)**,
-  the free download. Later releases come to supporters first, so it can fall a
-  few versions behind, but it's the quickest way to see whether Sortero suits
-  you.
-- **Supporter licence:** each new version of the app for macOS, Windows and
-  Linux as it's released, with one-click updates. See
-  [Supporting Sortero](#supporting-sortero).
-- **From source, free and always current:** see
+- **Download it:** the ready-to-run app for macOS, Windows and Linux, from the
+  **[latest release](https://github.com/sparkly-quasar/sortero/releases/latest)**.
+  Every release is free while Sortero is in development, and it updates itself
+  in one click.
+- **From source:** see
   [Building from source](#building-from-source).
 
 On the release page, open **Assets** and download the zip for your computer:
@@ -986,10 +980,10 @@ Debian/Ubuntu, `sudo dnf install python3-tkinter` on Fedora) and try again.
 
 ### Updating
 
-**Help → Check for Updates…** compares your copy with the latest release. With a
-Supporter licence, Sortero downloads, installs and relaunches the new version in
-one step. Without one, it tells you where to get one, or you can
-[build the latest from source](#building-from-source). Details are under
+**Help → Check for Updates…** compares your copy with the latest release, and
+Sortero downloads, installs and relaunches the new version in one step. A copy
+from v0.36 to v0.40 asks for a Supporter licence instead: download the latest
+release by hand once, and it updates itself from then on. Details are under
 [First run](#first-run).
 
 **Beta builds.** Sortero asks once whether you'd like betas too, and you can
@@ -1079,17 +1073,11 @@ are bit-identical; verified with a decode-and-compare.
 
 ## Supporting Sortero
 
-Sortero is free and open source. Every feature is free for everyone, and anyone
-can build it from this repository. If Sortero is useful to you, please buy a
-**Supporter licence** to fund ongoing fixes and improvements.
-
-It's a single payment and you choose the amount. There's no subscription. As a
-thank-you, supporters get each new version of the ready-to-run app for macOS,
-Windows and Linux as it's released, and one-click updates for good.
-
-Buy it from **Support Sortero** in the app, through Stripe. After paying you land
-on a page with your licence key and download buttons. Paste the key into Sortero
-to turn on updates.
+Sortero is free while it's in development, so there's nothing to buy. The
+best support right now is trying it and
+[reporting what goes wrong](https://github.com/sparkly-quasar/sortero/issues).
+If you bought a Supporter licence earlier: thank you. Your copy keeps working
+and updating as before.
 
 ## Safety
 

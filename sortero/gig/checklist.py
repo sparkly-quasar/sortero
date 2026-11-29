@@ -3,8 +3,9 @@
 Kept apart from the screen so it can be tested without a window. The screen
 hands over what it knows (State) and draws whatever steps() returns.
 
-Five steps, in the order a gig is prepared:
+Six steps, in the order a gig is prepared:
 
+  stick   Your stick: plugged in, readable, formatted if the players can't read it
   set     Your set: the playlists, in play order
   tracks  Make the tracks gig-safe: check every track, copy the ones that won't play
   main    Main stick: Sortero writes the set to it for Pioneer and Denon players
@@ -30,7 +31,7 @@ from .. import common
 
 DONE, NEXT, WAITING = "done", "next", "waiting"
 MARKS = {DONE: "✓", NEXT: "→", WAITING: "○"}
-KEYS = ("set", "tracks", "main", "ready", "backup")
+KEYS = ("stick", "set", "tracks", "main", "ready", "backup")
 
 # Bytes per second of audio, for the space a copy will take.
 RATE_BYTES = {convert.MP3: 320_000 // 8, convert.AIFF: 44_100 * 2 * 2}
@@ -71,6 +72,8 @@ class State:
     backup_check: StickCheck = None
     earlier: float = None       # sticks checked in an earlier session, for this same set
     skip_main: bool = False     # no main stick tonight: the folders stick is the only one
+    stick_ok: bool = False      # the stick from step 1 is plugged in and the players read it
+    stick_text: str = ""        # what step 1 says about it
 
 
 def _libraries_for(apps):
@@ -160,6 +163,12 @@ def steps(st):
     out = []
     chosen = bool(st.playlists)
 
+    # 0. Your stick: first, since nothing gets written without one. The set can be
+    # chosen before it's in, but the main stick waits for it.
+    out.append(Step("stick", "Your stick", st.stick_text or
+                    "Plug in the USB stick you're playing from.",
+                    DONE if st.stick_ok else NEXT))
+
     # 1. Your set
     if chosen:
         out.append(Step("set", "Your set", set_text(st), DONE))
@@ -199,6 +208,8 @@ def steps(st):
         out.append(Step("main", title, "Skipped: tonight it's the folders stick only.", DONE))
     elif main_ok:
         out.append(Step("main", title, _stick_line("Main stick", st.main) + ".", DONE))
+    elif not st.stick_ok:
+        out.append(Step("main", title, "", WAITING))
     elif st.main:
         text = st.main.verdict + (f" {st.main.first_problem}" if st.main.first_problem
                                   else "")
@@ -237,7 +248,7 @@ def steps(st):
             lines.append("Eject both sticks before you unplug them.")
         else:
             lines.append("Eject the stick before you unplug it. A backup stick is "
-                         "optional: step 5.")
+                         "optional: step 6.")
         out.append(Step("ready", "Ready to leave", "\n".join(lines), DONE))
 
     # 5. Backup stick, optional unless it's the only one

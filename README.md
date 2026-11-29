@@ -791,7 +791,7 @@ Settings.
 ## What's new in v0.35.6
 
 Compared with v0.18.0, v0.35.6 adds what's below. Since then, up to the
-current version, **v0.40.0**, Sortero has gained a new
+current version, **v0.41.0**, Sortero has gained a new
 [Set designer](#set-designer) screen that suggests what fits after each track
 in a set, from key, BPM, energy and your own playlists, says why, and puts a
 set in the order that flows best. Gig prep's main stick now carries an Engine
@@ -810,7 +810,13 @@ leave* straight away, with **Eject the stick** right there. Gig prep takes
 playlists straight from Navidrome, smart ones included, and puts beat grids on
 the kick in rekordbox. Clean tags finds labels and "Various Artists" in the
 artist tag. Checking a stick no longer leaves macOS's hidden "._" files on it,
-which a stick rekordbox called corrupted had.
+which a stick rekordbox called corrupted had. Gig prep starts from the stick:
+it notices one being plugged in, and its steps sit in a row across the top,
+with the playlists in tabs for each app they come from. Set designer's new Arc
+tab draws the set as it plays, coloured by key with its energy as a line, and
+a track moves by dragging its block. An optional Booth look in Settings makes
+Sortero dark like a mixer, with keys in their wheel colours and energy as a
+level meter.
 
 **Gig prep**, a new screen: one checklist from your playlists to a USB stick you
 can trust at the venue.
@@ -982,7 +988,7 @@ Debian/Ubuntu, `sudo dnf install python3-tkinter` on Fedora) and try again.
 
 **Help → Check for Updates…** compares your copy with the latest release, and
 Sortero downloads, installs and relaunches the new version in one step. A copy
-from v0.36 to v0.40 asks for a Supporter licence instead: download the latest
+from v0.36 to v0.41.0 asks for a Supporter licence instead: download the latest
 release by hand once, and it updates itself from then on. Details are under
 [First run](#first-run).
 

@@ -34,6 +34,11 @@ class GigWindow(unittest.TestCase):
 
 
 class StickTools(GigWindow):
+    def setUp(self):
+        patch = mock.patch.object(self.gig, "_stick_status", return_value=(True, "“GIG”."))
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def tools(self, which):
         self.gig.open(which)
         self.app.update_idletasks()
@@ -83,9 +88,12 @@ class MainStickRoutes(GigWindow):
 
     def setUp(self):
         # A set is chosen, so steps 2 and 3 aren't waiting for one
-        patch = mock.patch.object(self.gig.picker, "names", return_value=["Warmup"])
-        patch.start()
-        self.addCleanup(patch.stop)
+        for patch in (mock.patch.object(self.gig.picker, "names", return_value=["Warmup"]),
+                      # and the stick is in (step 1), so the main stick isn't waiting
+                      mock.patch.object(self.gig, "_stick_status",
+                                        return_value=(True, "“GIG”: FAT32."))):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def players(self, profile):
         from sortero.screens.gig import _profile_label
@@ -129,6 +137,84 @@ class MainStickRoutes(GigWindow):
         self.assertTrue(self.gig.options.winfo_manager())
         self.gig.change_players()           # already open: stays open
         self.assertTrue(self.gig.options.winfo_manager())
+
+
+class StickStep(GigWindow):
+    """Step 1: the stick is found when it's plugged in, and used once you say so."""
+
+    def setUp(self):
+        self.gig.sticks.pop("main", None)
+        self.gig.stick_states.pop("main", None)
+        self.gig.stick_errors.pop("main", None)
+        self.gig.found_sticks = {}
+        self.addCleanup(setattr, self.gig, "found_sticks", {})
+        self.addCleanup(self.gig.sticks.pop, "main", None)
+
+    def plug_in(self, mount="/Volumes/GIG", **kw):
+        vol = disks.Volume(mount, bus="USB", size=32_000_000_000, removable=True, **kw)
+        self.gig.found_sticks[mount] = vol
+        return vol
+
+    def test_nothing_plugged_in_asks_for_the_stick(self):
+        ok, text = self.gig._stick_status()
+        self.assertFalse(ok)
+        self.assertEqual(text, "Plug in the USB stick you're playing from.")
+        self.assertEqual(self.gig._stick_button(), (None, None))
+
+    def test_a_stick_plugged_in_is_offered_not_taken(self):
+        self.plug_in()
+        ok, text = self.gig._stick_status()
+        self.assertFalse(ok)
+        self.assertIn("Found 1 stick", text)
+        button, command = self.gig._stick_button()
+        self.assertEqual(button, "Use “GIG”")
+        with mock.patch.object(self.gig, "look_at_stick") as look:
+            command()
+        look.assert_called_once_with("main")
+        self.assertEqual(self.gig.sticks["main"], "/Volumes/GIG")
+        self.assertEqual(settings.get("gig_last_stick"), "GIG")
+
+    def test_a_disk_image_isnt_a_stick(self):
+        self.plug_in("/Volumes/Installer", ).bus = "Disk Image"
+        self.assertEqual(self.gig._candidates(), [])
+
+    def test_the_drive_with_the_music_isnt_offered(self):
+        self.plug_in(disks.mount_point(self.root))
+        self.assertEqual(self.gig._candidates(), [])
+
+    def test_the_stick_used_last_time_is_taken_up_by_itself(self):
+        settings.set("gig_last_stick", "GIG")
+        self.plug_in()
+        with mock.patch.object(self.gig, "look_at_stick") as look:
+            self.gig._sticks_changed()
+        look.assert_called_once_with("main")
+        self.assertEqual(self.gig.sticks["main"], "/Volumes/GIG")
+
+
+class PlaylistTabs(GigWindow):
+    """Playlists from any tab go into one set, each saying where it's from."""
+
+    def test_ticking_in_two_apps_mixes_them(self):
+        from sortero.gig import sources
+        picker = self.gig.picker
+        before = list(picker.chosen)
+        self.addCleanup(lambda: (setattr(picker, "chosen", before),
+                                 settings.set("gig_playlists", before)))
+        mix = sources.Source(sources.MIXXX, "/m/mixxxdb.sqlite", "Warmup", ("crate", 3))
+        rb = sources.Source(sources.REKORDBOX, "/r/rb.xml", "Peak", ("Gigs", "Peak"))
+        tab = picker.tab[sources.MIXXX]
+        tab.fill([mix], {mix.key: 12}, where="in Mixxx")
+        tab._tick(mix.key)
+        picker.tick_from_app(rb, 20)
+        self.assertEqual(picker.chosen[-2:], [mix.key, rb.key])
+        self.assertEqual([picker.set_tv.set(k, "from") for k in picker.chosen[-2:]],
+                         ["Mixxx", "rekordbox"])
+        self.assertEqual(tab.tv.set(mix.key, "tick"), "☑")
+        # ticked again, it leaves the set, and its tab shows it unticked
+        tab._tick(mix.key)
+        self.assertNotIn(mix.key, picker.chosen)
+        self.assertEqual(tab.tv.set(mix.key, "tick"), "☐")
+        self.assertNotIn(mix.key, {s.key for s in sources.added()})
 
 
 if __name__ == "__main__":

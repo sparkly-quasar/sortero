@@ -111,8 +111,17 @@ class SettingsScreen(Screen):
         ttk.Button(row, text="Open Sortero's data folder",
                    command=lambda: paths.reveal(paths.data_dir())).pack(side="left",
                                                                         padx=(ui.GAP, 0))
+        # On the Setup row: Settings doesn't scroll, so there's no room for an
+        # Appearance heading of its own.
+        self.booth = tk.BooleanVar(value=ui.booth())
+        ttk.Checkbutton(row, text="Booth look: dark, with deck colours", variable=self.booth,
+                        command=self._booth_changed).pack(side="right")
         self._refresh_conn()
         self._refresh_quarantine()
+
+    def _booth_changed(self):
+        settings.set("booth_look", self.booth.get())
+        ui.set_booth(self.booth.get())
 
     def _beta_changed(self):
         on = self.beta.get()

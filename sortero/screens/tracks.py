@@ -5,7 +5,7 @@ the same list, so they're one list with a filter now.
 """
 import os, re, threading
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, font as tkfont
 
 from .. import ui, organize, genres, folders, review, paths, fixtags, settings, library
 from ..common import ARTIST_TITLE, NAME_ORDERS, NAME_ORDER_LABELS
@@ -212,6 +212,7 @@ class LibraryScreen(Screen):
         for cid, heading, _ in COLUMNS:
             self.tv.heading(cid, command=lambda c=cid: self.sort_by(c))
         self.tv.bind("<<TreeviewSelect>>", lambda e: self._sync())
+        ui.on_change(self.refresh)          # the Booth look colours cells
         self.tv.bind("<Double-Button-1>", lambda e: self.review_one_by_one())
         self.tv.bind("<Command-a>" if paths.IS_MAC else "<Control-a>",
                      lambda e: (self.select_all(), "break")[1])
@@ -377,15 +378,20 @@ class LibraryScreen(Screen):
             rows.sort(key=self._sort_key(), reverse=self.sort_desc)
             self.rows = rows
             reselect = []
+            booth = ui.booth()
             for i, r in enumerate(rows):
                 sug = self.suggested.get(r.path, (None, []))[0] or ""
+                energy = r.energy if r.energy is not None else "—"
+                if booth and r.energy is not None:
+                    energy = f"{ui.meter(r.energy)}  {r.energy}"
                 self.tv.insert("", "end", iid=str(i), values=(
                     r.artist or "—", r.title or os.path.basename(r.path),
                     *(tuple(self._becomes.get(r.path, ("", "")))
                       + ("",) * 3)[:3],
-                    r.camelot or r.key or "—", r.bpm or "—",
-                    r.energy if r.energy is not None else "—",
+                    r.camelot or r.key or "—", r.bpm or "—", energy,
                     r.genre or "—", sug, os.path.dirname(r.rel) or "(top level)"))
+                if booth:
+                    self._deck_colours(str(i), r)
                 if r.path in keep:
                     reselect.append(str(i))
             if self.filter_key() == "release_artist" and \
@@ -405,6 +411,12 @@ class LibraryScreen(Screen):
         elif self.filter_key() != "release_artist":
             shown.remove("new_albumartist")
         self.tv.configure(displaycolumns=shown)
+        # room for the energy meter in the Booth look; the squares are wider in
+        # some fonts than others, so it's measured
+        width = 54
+        if ui.booth():
+            width = tkfont.Font(font=ui.BODY).measure(ui.meter(10) + "  10") + 16
+        self.tv.column("energy", width=width)
         for cid, heading, _ in COLUMNS:
             arrow = (" ▼" if self.sort_desc else " ▲") if cid == self.sort_col else ""
             self.tv.heading(cid, text=heading + arrow)
@@ -412,6 +424,25 @@ class LibraryScreen(Screen):
         self._update_strip()
         self._update_guide()
         self._sync()
+
+    def _deck_colours(self, iid, r):
+        """The Booth look: each key in its colour on the key wheel, BPM as an
+        amber readout, and energy lit like a level meter. Only where Tk can
+        colour a single cell (Tk 9); elsewhere the table looks as it always has."""
+        key = ui.key_colour(r.camelot)
+        if key:
+            tag = "key-" + r.camelot.strip().upper()
+            self.tv.tag_configure(tag, foreground=key)
+            if not ui.tag_cell(self.tv, tag, iid, "key"):
+                return
+        if r.bpm:
+            self.tv.tag_configure("bpm", foreground=ui.c("readout"))
+            ui.tag_cell(self.tv, "bpm", iid, "bpm")
+        colour = ui.meter_colour(r.energy)
+        if colour:
+            tag = f"energy-{r.energy}"
+            self.tv.tag_configure(tag, foreground=colour)
+            ui.tag_cell(self.tv, tag, iid, "energy")
 
     def _after_fix(self, rows):
         """{path: (artist, title)} as the chosen list's fix would leave them."""

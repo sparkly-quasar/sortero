@@ -264,8 +264,10 @@ def main():
         app.show("sets")
         sd = app.screens["sets"]
         sd.set = []
-        peak = sources.Source(sources.SORTERO, os.path.join(ROOT, "_Playlists"), "Peak")
-        sd._take_playlist(peak, replace=True)
+        # a whole night, so the arc under the lists has a shape: warm-up, peak, closing
+        for n, name in enumerate(("Warmup", "Peak", "Closing")):
+            src = sources.Source(sources.SORTERO, os.path.join(ROOT, "_Playlists"), name)
+            sd._take_playlist(src, replace=not n)
         sd.direction.set("build")
         sd.set_tv.selection_set(str(len(sd.set) - 1))
         app.after(800, lambda: (shot("set-designer"), go()))

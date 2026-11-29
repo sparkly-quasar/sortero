@@ -791,7 +791,7 @@ Settings.
 ## What's new in v0.35.6
 
 Compared with v0.18.0, v0.35.6 adds what's below. Since then, up to the
-current version, **v0.41.2**, Sortero has gained a new
+current version, **v0.41.3**, Sortero has gained a new
 [Set designer](#set-designer) screen that suggests what fits after each track
 in a set, from key, BPM, energy and your own playlists, says why, and puts a
 set in the order that flows best. Gig prep's main stick now carries an Engine

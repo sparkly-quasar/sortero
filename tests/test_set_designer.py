@@ -76,6 +76,7 @@ class SetDesigner(unittest.TestCase):
         self.sd.light_keys.set(False)
         self.sd.journey_on.set(False)
         self.sd.stages = None
+        self.sd.shown_var.set(15)
         self.sd.open_tab("lists")
         self.sd._changed(keep_undo=False)
 
@@ -127,6 +128,37 @@ class SetDesigner(unittest.TestCase):
         self.assertEqual(got[0], "Slow Tide")
         self.assertEqual(got[-1], "Subgrid")
         self.assertNotIn("Harbour", got)
+
+    def test_show_more_adds_the_next_lot(self):
+        self.sd.add(self.rec("Ana Lusk", "Harbour"))
+        all_of_them = len(self.suggested())         # under 15 in this small collection
+        self.assertGreater(all_of_them, 2)
+        self.sd.shown_var.set(1)                     # a small lot, to see it page
+        self.sd._shown_changed()
+        self.assertEqual(len(self.suggested()), 1)
+        self.assertEqual(self.sd.more_link.winfo_manager(), "pack")
+        self.sd.show_more()
+        self.assertEqual(len(self.suggested()), 2)
+        self.sd._select_quietly(self.sd.next_tv, "1")
+        self.sd.show_more()
+        self.assertEqual(len(self.suggested()), 3)
+        self.assertEqual(self.sd.next_tv.selection(), ("1",))     # your place is kept
+        while self.sd.more_link.winfo_manager():
+            self.sd.show_more()
+        self.assertEqual(len(self.suggested()), all_of_them)
+        # another track selected starts again from the first lot
+        self.sd.add(self.rec("Ana Lusk", "Slow Tide"))
+        self.assertEqual(len(self.suggested()), 1)
+
+    def test_how_many_show_is_remembered(self):
+        from sortero import settings
+        self.sd.add(self.rec("Ana Lusk", "Harbour"))
+        self.sd.shown_var.set(30)
+        self.sd._shown_changed()
+        self.assertEqual(settings.get("set_designer")["shown"], 30)
+        self.assertEqual(self.sd.more_link.winfo_manager(), "")    # all of them fit
+        self.sd.shown_var.set(15)
+        self.sd._shown_changed()
 
     def test_the_energy_direction_changes_the_order(self):
         self.sd.add(self.rec("Ana Lusk", "Slow Tide"))      # 8A, energy 6

@@ -1,13 +1,16 @@
-"""Gig prep's first step: the playlists for this gig, in play order.
+"""Gig prep's playlists step: the playlists for this gig, in play order.
 
-Two lists side by side. On the left, every playlist Gig prep knows about, with
-a tick box: Sortero's own, and the ones added from elsewhere (gig/sources.py),
-which have an × to take them off the list. Watched folders list every
-playlist file in them each time, under a heading of their own; their × stops
-watching the folder. On the right, the set: the ticked
-ones in play order, with ↑ and ↓ to move them. Add playlists… and Clear set
-sit in the step's own header. Clearing can be undone, and so can taking a
-playlist off the list.
+On the left, tabs for where playlists come from: this computer (Sortero's own,
+playlist files, watched folders, folders of tracks), Mixxx, rekordbox,
+Navidrome and the Music app. Each tab lists its playlists with a tick box, so
+there's no window to open and close; tick from any tab, and mix them. On the
+right, the set: everything ticked, in play order, with ↑ and ↓ to move it and
+where each comes from. Clear set sits in the step's own header. Clearing can
+be undone, and so can taking a playlist off the list.
+
+The tabs other than this computer's read their app when first opened (a
+moment for Mixxx, longer for a big rekordbox XML or a Navidrome server), with a
+progress bar of their own, so the rest of the window carries on meanwhile.
 """
 import os, threading
 import tkinter as tk
@@ -17,16 +20,21 @@ from .. import mixxx, paths, settings, ui
 from ..gig import navidrome, sources
 from .base import APP
 
-# Headings in the playlist list, once there's more than Sortero's own to show
+# Headings in this computer's list, once there's more than Sortero's own to show
 GROUPS = [(sources.SORTERO, "In your collection"),
           (sources.COLLECTION, "Found in your collection's folders"), (sources.WATCHED, ""),
-          (sources.M3U, "Playlist files"),
-          (sources.FOLDER, "Folders of tracks"), (sources.REKORDBOX, "From rekordbox"),
-          (sources.MIXXX, "From Mixxx"), (sources.ITUNES, "From iTunes or Music"),
-          (sources.NAVIDROME, "From Navidrome")]
+          (sources.M3U, "Playlist files"), (sources.FOLDER, "Folders of tracks")]
+LOCAL = {k for k, _ in GROUPS}
 TICK, NO_TICK, REMOVE = "☑", "☐", "×"
 # Listed by Sortero itself, so there's nothing to take off the list
 FOUND = {sources.SORTERO, sources.COLLECTION}
+# The tabs, and which tab each kind of playlist lives in
+TABS = [("disk", "Disk"), (sources.MIXXX, "Mixxx"), (sources.REKORDBOX, "rekordbox"),
+        (sources.NAVIDROME, "Navidrome"), (sources.ITUNES, "Music")]
+FROM = {sources.SORTERO: "Sortero", sources.COLLECTION: "Collection",
+        sources.WATCHED: "Folder", sources.M3U: "File", sources.FOLDER: "Folder",
+        sources.MIXXX: "Mixxx", sources.REKORDBOX: "rekordbox",
+        sources.NAVIDROME: "Navidrome", sources.ITUNES: "Music"}
 
 
 def short(path):
@@ -34,9 +42,258 @@ def short(path):
     return "~" + path[len(home):] if home and path.startswith(home + os.sep) else path
 
 
+def in_background(widget, fn, done):
+    """Run fn away from the window; done(result or the exception) back on it."""
+    box = {}
+
+    def worker():
+        try:
+            box["result"] = fn()
+        except Exception as e:              # shown, not raised, on the UI thread
+            box["result"] = e
+
+    def poll():
+        try:
+            if not widget.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if "result" in box:
+            done(box["result"])
+        else:
+            widget.after(100, poll)
+
+    threading.Thread(target=worker, daemon=True).start()
+    widget.after(100, poll)
+
+
+def _tool_row(parent):
+    row = tk.Frame(parent)
+    ui.paint(row, bg="card")
+    return row
+
+
+class AppTab(tk.Frame):
+    """One app's playlists (Mixxx, rekordbox, Navidrome, the Music app), read when
+    the tab is first opened. Ticking one puts it at the end of the set."""
+
+    def __init__(self, parent, picker, kind):
+        super().__init__(parent)
+        ui.paint(self, bg="card")
+        self.picker, self.kind = picker, kind
+        self.found, self.counts, self.loaded, self.busy = [], {}, False, False
+        self.status = tk.Label(self, font=ui.BODY, anchor="w", justify="left")
+        ui.paint(self.status, bg="card", fg="muted")
+        self.status.pack(fill="x", pady=(6, 4))
+        self.buttons = _tool_row(self)
+        self.buttons.pack(fill="x", pady=(0, 4))
+        self.status.bind("<Configure>", lambda e: self.status.configure(
+            wraplength=max(e.width - 4, 200)))
+        self.progress = ttk.Progressbar(self, mode="indeterminate", length=240)
+        f, self.tv = ui.tree(self, [("tick", "", 30), ("name", "Playlist", 160),
+                                    ("where", "In", 84), ("count", "Tracks", 50)],
+                             height=4, selectmode="none")
+        self.table = f
+        self.tv.tag_configure("chosen", font=ui.STRONG)
+        self.tv.bind("<Button-1>", self._click)
+        self.tv.bind("<space>", lambda e: self._tick(self.tv.focus()))
+
+    # --------------------------------------------------------- what it says
+    def _buttons(self, *pairs):
+        for child in self.buttons.winfo_children():
+            child.destroy()
+        for text, command in pairs:
+            ttk.Button(self.buttons, text=text, command=command).pack(
+                side="left", padx=(0, ui.GAP))
+
+    def _say(self, text):
+        self.status.configure(text=text)
+
+    def _working(self, text):
+        self.busy = True
+        self._say(text)
+        self.table.pack_forget()
+        self.progress.pack(anchor="w", pady=(4, 0))
+        self.progress.start(12)
+
+    def _finished(self):
+        self.busy = False
+        self.progress.stop()
+        self.progress.pack_forget()
+
+    # ------------------------------------------------------------- reading
+    def opened(self):
+        if not self.loaded and not self.busy:
+            self.read()
+
+    def read(self):
+        """Read the app's playlists now. Each kind says what it needs first."""
+        getattr(self, "_read_" + self.kind)()
+
+    def _run(self, text, fn, where=""):
+        """fn() -> (found, counts), read in the background with a progress bar."""
+        self._working(text)
+
+        def done(res):
+            self._finished()
+            if isinstance(res, Exception):
+                self.loaded = False
+                self._say(str(res))
+                self._buttons(("Try again", self.read))
+                return
+            self.fill(*res, where=where)
+        in_background(self, fn, done)
+
+    def _read_mixxx(self):
+        db = mixxx.find_db()
+        self._buttons(("Read Mixxx again", self.read))
+        if not db:
+            self._say("Sortero couldn't find Mixxx's library on this computer. Open "
+                      "Mixxx once, then Read Mixxx again.")
+            return
+
+        def work():
+            found = sources.mixxx_sources(db)
+            return found, {s.key: len(sources.tracks(s)) for s in found}
+        self._run("Reading Mixxx's playlists and crates…", work, "in Mixxx")
+
+    def _xml(self):
+        path = settings.get("gig_rekordbox_list_xml") or settings.get("gig_rekordbox_xml")
+        return path if path and os.path.isfile(path) else ""
+
+    def _read_rekordbox(self):
+        path = self._xml()
+        self._buttons(("Choose an XML…", self.choose_xml),
+                      *((("Read it again", self.read),) if path else ()))
+        if not path:
+            self._say("rekordbox's playlists come from its collection XML. In rekordbox: "
+                      "File → Export Collection in xml format, then choose that file here.")
+            self.table.pack_forget()
+            return
+
+        def work():
+            found = sources.rekordbox_sources(path)
+            return found, {s.key: len(sources.tracks(s)) for s in found}
+        self._run(f"Reading {os.path.basename(path)}…", work,
+                  f"in {short(path)}")
+
+    def choose_xml(self):
+        current = self._xml()
+        path = filedialog.askopenfilename(
+            title="Choose a rekordbox collection XML",
+            initialdir=self.picker._start_dir(os.path.dirname(current)),
+            filetypes=[("rekordbox XML", "*.xml"), ("All files", "*")])
+        if not path:
+            return
+        settings.set("gig_rekordbox_list_xml", path)
+        if not settings.get("gig_rekordbox_xml"):
+            settings.set("gig_rekordbox_xml", path)     # its cue points go into the gig's
+        self.read()
+
+    def _read_navidrome(self):
+        if not navidrome.saved():
+            self._buttons(("Connect…", self.connect))
+            self._say("Sortero reads your Navidrome playlists, smart ones included, and "
+                      "never changes anything there. Connect first.")
+            self.table.pack_forget()
+            return
+        self._buttons(("Ask Navidrome again", self.read), ("Connection…", self.connect))
+
+        def work():
+            navidrome.client().playlists(fresh=True)
+            pairs = sources.navidrome_sources()
+            return [s for s, _ in pairs], {s.key: n for s, n in pairs}
+        host = (navidrome.saved() or {}).get("url", "")
+        self._run(f"Asking Navidrome{' at ' + host if host else ''} for its playlists…",
+                  work, f"on {host}" if host else "")
+
+    def connect(self, problem=""):
+        def found(pairs):
+            url = pairs[0][0].path if pairs else ""
+            self._buttons(("Ask Navidrome again", self.read), ("Connection…", self.connect))
+            self.fill([s for s, _ in pairs], {s.key: n for s, n in pairs},
+                      where=f"on {url}" if url else "")
+        NavidromeDialog(self.picker, found, problem)
+
+    def _itunes_xml(self):
+        current = settings.get("gig_itunes_xml") or ""
+        return current if os.path.isfile(current) else sources.find_itunes() or ""
+
+    def _read_itunes(self):
+        path = self._itunes_xml()
+        self._buttons(("Choose the library XML…", self.choose_itunes),
+                      *((("Read it again", self.read),) if path else ()))
+        if not path:
+            self._say("Sortero reads the Music app's playlists from its library XML. In "
+                      "Music: Settings → Files → Share Library XML with other "
+                      "applications, then choose that file here (Music/Music/Library.xml).")
+            self.table.pack_forget()
+            return
+
+        def work():
+            found = sources.itunes_sources(path)
+            settings.set("gig_itunes_xml", path)
+            return found, {s.key: len(sources.tracks(s)) for s in found}
+        self._run("Reading the Music library…", work, "in the Music app")
+
+    def choose_itunes(self):
+        path = filedialog.askopenfilename(
+            title="Choose the iTunes or Music library XML",
+            initialdir=self.picker._start_dir(os.path.join(os.path.expanduser("~"),
+                                                           "Music")),
+            filetypes=[("Library XML", "*.xml"), ("All files", "*")])
+        if path:
+            settings.set("gig_itunes_xml", path)
+            self.read()
+
+    # ------------------------------------------------------------- the list
+    def fill(self, found, counts, where=""):
+        self.found, self.counts, self.loaded = list(found), dict(counts), True
+        self.tv.delete(*self.tv.get_children())
+        for src in self.found:
+            if src.kind == sources.REKORDBOX:
+                place = " › ".join(src.ref[:-1])
+            elif src.kind == sources.ITUNES:
+                place = " › ".join(src.ref[1:])
+            elif src.kind == sources.NAVIDROME:
+                place = "Smart" if src.ref[1:] == ("smart",) else "Playlist"
+            else:
+                place = "Crate" if src.ref[0] == "crate" else "Playlist"
+            self.tv.insert("", "end", iid=src.key,
+                           values=("", src.name, place, self.counts.get(src.key, "")))
+        self.ticks()
+        n = len(self.found)
+        self._say(f"{ui.plural(n, 'playlist')} {where}. Tick the ones you're playing: "
+                  "they go to the end of your set." if n else
+                  f"No playlists {where or 'there'} yet.")
+        if n:
+            self.table.pack(fill="both", expand=True)
+        else:
+            self.table.pack_forget()
+
+    def ticks(self):
+        chosen = set(self.picker.chosen)
+        for src in self.found:
+            on = src.key in chosen
+            self.tv.set(src.key, "tick", TICK if on else NO_TICK)
+            self.tv.item(src.key, tags=("chosen",) if on else ())
+
+    def _click(self, e):
+        row = self.tv.identify_row(e.y)
+        if row:
+            self.tv.focus(row)
+            self._tick(row)
+        return "break"
+
+    def _tick(self, key):
+        src = next((s for s in self.found if s.key == key), None)
+        if src:
+            self.picker.tick_from_app(src, self.counts.get(key))
+
+
 class SetPicker(tk.Frame):
-    """The body of step 1. `screen` is told when the set changes (set_changed)
-    and keeps the rest of the gig's progress (snapshot/restore) for undo."""
+    """The body of the playlists step. `screen` is told when the set changes
+    (set_changed) and keeps the rest of the gig's progress (snapshot/restore) for undo."""
 
     def __init__(self, parent, screen, tools):
         super().__init__(parent)
@@ -46,25 +303,9 @@ class SetPicker(tk.Frame):
         self.sources, self.counts = {}, {}
         self._undo = None
 
-        # The step's header: Add playlists… and Clear set
+        # The step's header: Clear set
         self.clear_btn = ttk.Button(tools, text="Clear set", command=self.clear)
         self.clear_btn.pack(side="right", padx=(ui.GAP, 0))
-        add = ttk.Menubutton(tools, text="Add playlists…")
-        menu = tk.Menu(add, tearoff=0)
-        menu.add_command(label="Playlist files (.m3u, .m3u8)…", command=self.add_m3u_files)
-        menu.add_command(label="Watch a folder of playlist files…", command=self.add_m3u_folder)
-        menu.add_command(label="A folder of tracks…", command=self.add_track_folder)
-        menu.add_separator()
-        menu.add_command(label="From a rekordbox XML…", command=self.add_rekordbox)
-        menu.add_command(label="From Mixxx…", command=self.add_mixxx)
-        menu.add_command(label="From iTunes or Music…", command=self.add_itunes)
-        menu.add_command(label="From Navidrome…", command=self.add_navidrome)
-        menu.add_separator()
-        self.search_var = tk.BooleanVar(value=sources.searching_collection())
-        menu.add_checkbutton(label="Find playlist files anywhere in my collection",
-                             variable=self.search_var, command=self.toggle_search)
-        add.configure(menu=menu)
-        add.pack(side="right")
 
         # A note under both lists, for where a playlist comes from, and Undo
         note = tk.Frame(self)
@@ -81,18 +322,37 @@ class SetPicker(tk.Frame):
         lists = tk.Frame(self)
         ui.paint(lists, bg="card")
         lists.pack(fill="both", expand=True)
-        lists.columnconfigure(0, weight=3)
-        lists.columnconfigure(1, weight=2)
+        lists.columnconfigure(0, weight=1, uniform="half")
+        lists.columnconfigure(1, weight=1, uniform="half")
         lists.rowconfigure(1, weight=1)
 
-        self.all_label = tk.Label(lists, text="Playlists", font=ui.SMALL, anchor="w")
-        ui.paint(self.all_label, bg="card", fg="muted")
-        self.all_label.grid(row=0, column=0, sticky="w")
-        f, self.tv = ui.tree(lists, [("tick", "", 34), ("name", "Playlist", 230),
-                                     ("count", "Tracks", 60), ("x", "", 30)],
+        lab = tk.Label(lists, text="Where from", font=ui.SMALL, anchor="w")
+        ui.paint(lab, bg="card", fg="muted")
+        lab.grid(row=0, column=0, sticky="w")
+        self.tabs = ttk.Notebook(lists)
+        self.tabs.grid(row=1, column=0, sticky="nsew", padx=(0, ui.SECTION))
+        self.tab = {}
+
+        # This computer: Sortero's own, files, watched folders, folders of tracks
+        disk = tk.Frame(self.tabs)
+        ui.paint(disk, bg="card")
+        self.tabs.add(disk, text=TABS[0][1])
+        self.tab["disk"] = disk
+        bar = _tool_row(disk)
+        bar.pack(fill="x", pady=(6, 4))
+        for text, command in (("Playlist files…", self.add_m3u_files),
+                              ("Watch a folder…", self.add_m3u_folder),
+                              ("A folder of tracks…", self.add_track_folder)):
+            ttk.Button(bar, text=text, command=command).pack(side="left", padx=(0, ui.GAP))
+        self.search_var = tk.BooleanVar(value=sources.searching_collection())
+        ttk.Checkbutton(disk, text="Find playlist files anywhere in my collection",
+                        variable=self.search_var, command=self.toggle_search).pack(
+            side="bottom", anchor="w", pady=(4, 0))
+        f, self.tv = ui.tree(disk, [("tick", "", 34), ("name", "Playlist", 230),
+                                    ("count", "Tracks", 60), ("x", "", 30)],
                              height=4, selectmode="none")
-        f.grid(row=1, column=0, sticky="nsew", padx=(0, ui.SECTION))
-        self.tv.tag_configure("chosen", font=ui.HEADING)
+        f.pack(fill="both", expand=True)
+        self.tv.tag_configure("chosen", font=ui.STRONG)
         self.tv.bind("<Button-1>", self._click)
         self.tv.bind("<space>", lambda e: self.toggle(self.tv.focus()))
         # right-click; on a Mac also the two-finger click (Button-2) and Control-click
@@ -101,6 +361,13 @@ class SetPicker(tk.Frame):
             self.tv.bind(seq, self._context)
         for seq in ("<Delete>", "<BackSpace>"):
             self.tv.bind(seq, lambda e: self.remove(self.tv.focus()))
+
+        # The apps, each read when its tab is first opened
+        for kind, title in TABS[1:]:
+            t = AppTab(self.tabs, self, kind)
+            self.tabs.add(t, text=title)
+            self.tab[kind] = t
+        self.tabs.bind("<<NotebookTabChanged>>", lambda e: self._tab_changed())
 
         lab = tk.Label(lists, text="Your set, in play order", font=ui.SMALL, anchor="w")
         ui.paint(lab, bg="card", fg="muted")
@@ -116,14 +383,26 @@ class SetPicker(tk.Frame):
                        command=lambda s=step: self.move(s)).pack(pady=(0, 4))
         ttk.Button(moves, text=REMOVE, width=3,
                    command=lambda: self.toggle(self.set_tv.focus())).pack()
-        f, self.set_tv = ui.tree(right, [("n", "#", 34), ("name", "Playlist", 170),
-                                         ("count", "Tracks", 60)],
+        f, self.set_tv = ui.tree(right, [("n", "#", 30), ("name", "Playlist", 150),
+                                         ("from", "From", 84), ("count", "Tracks", 54)],
                                  height=4, selectmode="browse")
         f.pack(side="left", fill="both", expand=True)
         for seq in ("<Alt-Up>", "<Option-Up>" if paths.IS_MAC else "<Control-Up>"):
             self.set_tv.bind(seq, lambda e: self.move(-1) or "break")
         for seq in ("<Alt-Down>", "<Option-Down>" if paths.IS_MAC else "<Control-Down>"):
             self.set_tv.bind(seq, lambda e: self.move(1) or "break")
+
+    def _tab_changed(self):
+        t = self.tab.get(self._current_tab())
+        if isinstance(t, AppTab):
+            t.opened()
+
+    def _current_tab(self):
+        try:
+            shown = self.tabs.select()
+        except tk.TclError:
+            return None
+        return next((k for k, t in self.tab.items() if str(t) == shown), None)
 
     # ------------------------------------------------------------ reading
     def load(self):
@@ -145,9 +424,9 @@ class SetPicker(tk.Frame):
                          if len(gone) > 1 else "")
                       + ". If it's on a drive, plug it in, and its playlists come back.")
         elif not self.sources:
-            self._say("No playlists yet. Add the ones you already have with Add "
-                      "playlists…, rebuild them from Streaming playlists, or let Tidy up → "
-                      "Reorganise turn your folders into playlists.")
+            self._say("No playlists yet. Add the ones you already have from a tab above, "
+                      "rebuild them from Streaming playlists, or let Tidy up → Reorganise "
+                      "turn your folders into playlists.")
 
     def chosen_sources(self):
         return [self.sources[k] for k in self.chosen if k in self.sources]
@@ -160,17 +439,18 @@ class SetPicker(tk.Frame):
 
     # ------------------------------------------------------------ drawing
     def _fill(self):
-        """Rebuild the left list; only needed when the playlists themselves change."""
+        """Rebuild this computer's list; only needed when the playlists themselves change."""
         y = self.tv.yview()[0]
         self.tv.delete(*self.tv.get_children())
         self.tv.tag_configure("group", foreground=ui.c("faint"))
         self.tv.tag_configure("unreadable", foreground=ui.c("faint"))
-        grouped = {s.kind for s in self.sources.values()} - {sources.SORTERO}
+        local = {k: s for k, s in self.sources.items() if s.kind in LOCAL}
+        grouped = {s.kind for s in local.values()} - {sources.SORTERO}
         for kind, heading in GROUPS:
             if kind == sources.WATCHED:
                 self._fill_watched()
                 continue
-            rows = [k for k, s in self.sources.items() if s.kind == kind]
+            rows = [k for k, s in local.items() if s.kind == kind]
             if not rows:
                 continue
             if grouped:
@@ -197,23 +477,32 @@ class SetPicker(tk.Frame):
                 self._row(key)
 
     def _row(self, key):
-        src, n = self.sources[key], self.counts.get(key)
-        on = key in self.chosen
-        self.tv.item(key, values=(TICK if on else NO_TICK, src.name, "?" if n is None else n,
-                                  "" if src.kind in FOUND else REMOVE),
-                     tags=("chosen",) if on else ("unreadable",) if n is None else ())
+        """Draw one playlist's tick, in whichever tab it's in."""
+        if self.tv.exists(key):
+            src, n = self.sources[key], self.counts.get(key)
+            on = key in self.chosen
+            self.tv.item(key, values=(TICK if on else NO_TICK, src.name,
+                                      "?" if n is None else n,
+                                      "" if src.kind in FOUND else REMOVE),
+                         tags=("chosen",) if on else ("unreadable",) if n is None else ())
+        for t in self.tab.values():
+            if isinstance(t, AppTab) and t.loaded:
+                t.ticks()
 
     def _fill_set(self, focus=None):
         self.set_tv.delete(*self.set_tv.get_children())
         for i, key in enumerate(self.chosen, 1):
-            n = self.counts.get(key)
-            self.set_tv.insert("", "end", iid=key, values=(i, self.sources[key].name,
-                                                           "?" if n is None else n))
+            n, src = self.counts.get(key), self.sources[key]
+            self.set_tv.insert("", "end", iid=key, values=(
+                i, src.name, FROM.get(src.kind, ""), "?" if n is None else n))
         if focus in self.chosen:
             self.set_tv.selection_set(focus)
             self.set_tv.focus(focus)
             self.set_tv.see(focus)
         self.clear_btn.configure(state="normal" if self.chosen else "disabled")
+        for t in self.tab.values():
+            if isinstance(t, AppTab) and t.loaded:
+                t.ticks()
 
     def _say(self, text, undo=False):
         self.note.configure(text=text)
@@ -221,6 +510,7 @@ class SetPicker(tk.Frame):
             self.undo_link.pack(side="left", padx=(ui.GAP, 0))
         else:
             self.undo_link.pack_forget()
+
 
     def _where(self, src):
         if src.kind == sources.SORTERO:
@@ -256,6 +546,8 @@ class SetPicker(tk.Frame):
         src = self.sources[key]
         if key in self.chosen:
             self.chosen.remove(key)
+            if src.kind not in LOCAL:
+                sources.forget(key)         # it's still in its app's tab, to tick again
         else:
             if self.counts.get(key) is None:
                 try:
@@ -406,7 +698,28 @@ class SetPicker(tk.Frame):
         if was:
             self._changed("A playlist in the set was removed")
 
-    # ------------------------------------------------- playlists from elsewhere
+    # ------------------------------------------------- playlists from the apps
+    def tick_from_app(self, src, n=None):
+        """A tick in Mixxx's, rekordbox's, Navidrome's or the Music app's tab."""
+        key = src.key
+        if key in self.chosen:
+            self.toggle(key)
+            return
+        sources.remember([src])
+        self.sources[key] = src
+        if n is None:
+            try:
+                n = sources.count(src, self.app.root_dir.get())
+            except sources.SourceError as e:
+                messagebox.showwarning(APP, f"Sortero can't read “{src.name}”.\n\n{e}")
+                return
+        self.counts[key] = n
+        self.chosen.append(key)
+        self._fill_set(focus=key)
+        self._say(f"Added “{src.name}” ({src.where}) at the end of your set.")
+        self._changed("You changed the set")
+
+    # ------------------------------------------------- playlists on this computer
     def _add(self, new, tick=True, note=""):
         fresh = sources.remember(new)
         if tick:
@@ -474,233 +787,6 @@ class SetPicker(tk.Frame):
             return
         self._add([sources.folder_source(folder)],
                   note="It plays in filename order, so number the files (01, 02, …).")
-
-    def add_rekordbox(self):
-        current = settings.get("gig_rekordbox_xml") or ""
-        path = filedialog.askopenfilename(
-            title="Choose a rekordbox collection XML",
-            initialdir=self._start_dir(os.path.dirname(current)),
-            filetypes=[("rekordbox XML", "*.xml"), ("All files", "*")])
-        if not path:
-            return
-
-        def work(progress, log):
-            try:
-                found = sources.rekordbox_sources(path)
-                return found, {s.key: len(sources.tracks(s)) for s in found}
-            except sources.SourceError as e:
-                return e
-
-        def done(res):
-            if isinstance(res, sources.SourceError):
-                messagebox.showwarning(APP, str(res))
-                return
-            found, counts = res
-            if not found:
-                messagebox.showinfo(APP, "That XML has no playlists in it. In rekordbox, "
-                                         "File > Export Collection in xml format writes "
-                                         "one with all of them.")
-                return
-
-            def chosen(picked):
-                note = ""
-                if not settings.get("gig_rekordbox_xml"):
-                    settings.set("gig_rekordbox_xml", path)
-                    note = "Its cue points will go into the gig's XML too."
-                self._add(picked, note=note)
-            PickDialog(self, f"Playlists in {os.path.basename(path)}", found, counts,
-                       chosen)
-
-        self.app.task.run(work, done, "Reading the rekordbox XML")
-
-    def add_mixxx(self):
-        db = mixxx.find_db()
-        if not db:
-            messagebox.showinfo(APP, "Sortero couldn't find Mixxx's library on this "
-                                     "computer. Open Mixxx once, then try again.")
-            return
-        try:
-            found = sources.mixxx_sources(db)
-            counts = {s.key: len(sources.tracks(s)) for s in found}
-        except sources.SourceError as e:
-            messagebox.showwarning(APP, str(e))
-            return
-        if not found:
-            messagebox.showinfo(APP, "Mixxx has no playlists or crates yet.")
-            return
-        PickDialog(self, "Playlists and crates in Mixxx", found, counts, self._add)
-
-    def add_itunes(self):
-        path = self._itunes_xml()
-        if not path:
-            return
-
-        def work(progress, log):
-            try:
-                found = sources.itunes_sources(path)
-                return found, {s.key: len(sources.tracks(s)) for s in found}
-            except sources.SourceError as e:
-                return e
-
-        def done(res):
-            if isinstance(res, sources.SourceError):
-                messagebox.showwarning(APP, str(res))
-                return
-            settings.set("gig_itunes_xml", path)
-            found, counts = res
-            if not found:
-                messagebox.showinfo(APP, "There are no playlists in that library yet.")
-                return
-            PickDialog(self, "Playlists in iTunes or Music", found, counts,
-                       lambda picked: self._add(
-                           picked, note="They're read again each time, so smart playlists "
-                                        "keep following their rules."))
-
-        self.app.task.run(work, done, "Reading the iTunes or Music library")
-
-    def add_navidrome(self, problem=""):
-        """Every playlist on the Navidrome Sortero's connected to; connect first
-        if it isn't, or if the saved login no longer works."""
-        if problem or not navidrome.saved():
-            NavidromeDialog(self, self._navidrome_found, problem)
-            return
-
-        def work(progress, log):
-            try:
-                navidrome.client().playlists(fresh=True)
-                return sources.navidrome_sources()
-            except (navidrome.NavidromeError, sources.SourceError) as e:
-                return e
-
-        def done(res):
-            if isinstance(res, Exception):
-                self.add_navidrome(problem=str(res))
-            else:
-                self._navidrome_found(res)
-
-        self.app.task.run(work, done, "Asking Navidrome for its playlists")
-
-    def _navidrome_found(self, found):
-        if not found:
-            messagebox.showinfo(APP, "Navidrome has no playlists yet.")
-            return
-        url = found[0][0].path
-        PickDialog(self, f"Playlists on Navidrome ({url})", [s for s, _ in found],
-                   {s.key: n for s, n in found},
-                   lambda picked: self._add(
-                       picked, note="They're asked of Navidrome each time, so smart "
-                                    "playlists keep following their rules."))
-
-    def _itunes_xml(self):
-        """The library XML: the one used last, else where iTunes or Music keeps it,
-        else one picked by hand."""
-        current = settings.get("gig_itunes_xml") or ""
-        if os.path.isfile(current):
-            return current
-        found = sources.find_itunes()
-        if found:
-            return found
-        if not messagebox.askokcancel(
-                APP, "Sortero reads your iTunes or Music playlists from the library XML, "
-                     "the same file rekordbox reads. Turn it on in Music: Settings → "
-                     "Files (in iTunes: Preferences → Advanced) → Share Library XML with "
-                     "other applications.\n\nThen choose the file. Music keeps it in "
-                     "Music/Music as Library.xml; iTunes keeps it in Music/iTunes as "
-                     "iTunes Music Library.xml."):
-            return None
-        return filedialog.askopenfilename(
-            title="Choose the iTunes or Music library XML",
-            initialdir=self._start_dir(os.path.dirname(current),
-                                       os.path.join(os.path.expanduser("~"), "Music")),
-            filetypes=[("Library XML", "*.xml"), ("All files", "*")]) or None
-
-
-class PickDialog(tk.Toplevel):
-    """Tick playlists from a rekordbox XML, Mixxx or iTunes to add to Gig prep's list."""
-
-    def __init__(self, picker, title, found, counts, on_add):
-        super().__init__(picker)
-        self.title(title)
-        self.transient(picker.app)
-        self.on_add, self.found = on_add, {s.key: s for s in found}
-        have = set(picker.sources)
-        self.picked = []
-        frame = ttk.Frame(self, padding=ui.PAD)
-        frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text=title, style="Heading.TLabel").pack(anchor="w")
-        ui.WrapLabel(frame, style="Muted.TLabel",
-                     text="Click the ones you're playing. They go into your set in the "
-                          "order you click them. Select all adds them in the order shown.").pack(fill="x", pady=(2, 6))
-        row = ttk.Frame(frame)
-        row.pack(side="bottom", fill="x", pady=(ui.GAP, 0))
-        self.add_btn = ttk.Button(row, text="Add", default="active", command=self._done,
-                                  state="disabled")
-        self.add_btn.pack(side="right")
-        ttk.Button(row, text="Cancel", command=self.destroy).pack(side="right",
-                                                                  padx=(0, ui.GAP))
-        self.all_btn = ttk.Button(row, text="Select all", command=self.toggle_all)
-        self.all_btn.pack(side="left")
-        f, self.tv = ui.tree(frame, [("tick", "", 30), ("name", "Playlist", 260),
-                                     ("where", "In", 200), ("count", "Tracks", 60)],
-                             height=14, selectmode="none")
-        f.pack(fill="both", expand=True)
-        self.tv.tag_configure("picked", font=ui.HEADING)
-        self.tv.tag_configure("have", foreground=ui.c("faint"))
-        for key, src in self.found.items():
-            if src.kind == sources.REKORDBOX:
-                where = " › ".join(src.ref[:-1])
-            elif src.kind == sources.ITUNES:
-                where = " › ".join(src.ref[1:])
-            elif src.kind == sources.NAVIDROME:
-                where = "Smart playlist" if src.ref[1:] == ("smart",) else "Playlist"
-            else:
-                where = "Crate" if src.ref[0] == "crate" else "Playlist"
-            already = key in have
-            self.tv.insert("", "end", iid=key, values=(
-                "✓" if already else "", src.name, where,
-                counts.get(key, "")), tags=("have",) if already else ())
-        self.have = have
-        self.free = [k for k in self.found if k not in have]
-        if not self.free:
-            self.all_btn.configure(state="disabled")
-        self.tv.bind("<Button-1>", self._click)
-        self.geometry("640x480")
-        self.grab_set()
-
-    def _click(self, e):
-        key = self.tv.identify_row(e.y)
-        if not key or key in self.have:
-            return "break"
-        if key in self.picked:
-            self.picked.remove(key)
-        else:
-            self.picked.append(key)
-        self._draw()
-        return "break"
-
-    def toggle_all(self):
-        """Pick every one not already in the list, in the order shown; or none again."""
-        if len(self.picked) == len(self.free):
-            self.picked = []
-        else:
-            self.picked += [k for k in self.free if k not in self.picked]
-        self._draw()
-
-    def _draw(self):
-        for k in self.free:
-            pos = self.picked.index(k) + 1 if k in self.picked else ""
-            self.tv.set(k, "tick", pos)
-            self.tv.item(k, tags=("picked",) if pos else ())
-        n = len(self.picked)
-        self.add_btn.configure(text=f"Add {ui.plural(n, 'playlist')}" if n else "Add",
-                               state="normal" if n else "disabled")
-        self.all_btn.configure(text="Select none" if self.free and n == len(self.free)
-                               else "Select all")
-
-    def _done(self):
-        picked = [self.found[k] for k in self.picked]
-        self.destroy()
-        self.on_add(picked)
 
 
 class NavidromeDialog(tk.Toplevel):

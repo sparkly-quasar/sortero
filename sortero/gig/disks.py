@@ -31,7 +31,16 @@ class Volume:
     size: int = None            # bytes, whole disk
     removable: bool = None
     internal: bool = None
+    bus: str = None             # how it's attached: "USB", "Disk Image", ...
     error: str = None           # why the rest is unknown
+
+    @property
+    def is_stick(self):
+        """Something you could plug into a player: removable or external, and real
+        (a mounted disk image is neither, though macOS calls it removable)."""
+        if self.error or (self.bus or "").lower() in ("disk image", "virtual"):
+            return False
+        return bool(self.removable or self.internal is False)
 
 
 FAT = "FAT"      # a FAT volume whose version the tool didn't say
@@ -70,6 +79,7 @@ def parse_diskutil(volume_info, disk_info, disk_list, mount):
     v.scheme = MAC_SCHEMES.get(disk_info.get("Content"))
     v.size = disk_info.get("TotalSize") or disk_info.get("Size")
     v.internal = disk_info.get("Internal")
+    v.bus = volume_info.get("BusProtocol") or disk_info.get("BusProtocol")
     v.removable = bool(disk_info.get("RemovableMedia") or disk_info.get("Removable")
                        or disk_info.get("Ejectable")) if disk_info else None
     for d in disk_list.get("AllDisksAndPartitions", []):
@@ -183,6 +193,32 @@ def volume(mount):
         return _linux(mount)
     except Exception as e:
         return Volume(mount, error=str(e))
+
+
+def mounted(listdir=os.listdir, ismount=os.path.ismount):
+    """Where each mounted volume that might be a stick is, cheaply (no tools run):
+    /Volumes on a Mac, /media and /run/media on Linux, drive letters on Windows.
+    Gig prep looks at this every second or so to see a stick being plugged in."""
+    if os.name == "nt":
+        import string
+        return [f"{d}:\\" for d in string.ascii_uppercase[3:] if os.path.exists(f"{d}:\\")]
+    if sys.platform == "darwin":
+        tops = ["/Volumes"]
+    else:
+        user = os.environ.get("USER") or ""
+        tops = [os.path.join("/media", user), os.path.join("/run/media", user), "/media"]
+    out = []
+    for top in tops:
+        try:
+            names = sorted(listdir(top))
+        except OSError:
+            continue
+        for n in names:
+            path = os.path.join(top, n)
+            if not n.startswith(".") and path not in out and ismount(path) \
+                    and os.path.realpath(path) != os.path.realpath(os.sep):
+                out.append(path)
+    return out
 
 
 WIN_EJECT = ("(New-Object -ComObject Shell.Application).Namespace(17).ParseName('{letter}:')"

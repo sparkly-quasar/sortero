@@ -1,8 +1,9 @@
 """Gig prep: a stick that plays on any Pioneer or Denon player, checked before you leave.
 
-One column of five steps (gig/checklist.py). Only the open step shows its
-content and its one button; done steps are a tick and a line, steps not
-reached yet just a title. Each step's results stay inside that step.
+Six steps (gig/checklist.py) in a row across the top, and the open one's page
+under it (gig_steps.py): the stick first, found as it's plugged in, then the
+playlists, the tracks, writing the stick, and the backup. Each step's results
+stay on its own page, and the row and the page's button never move.
 """
 import dataclasses, hashlib, json, os, threading, time
 import tkinter as tk
@@ -15,6 +16,12 @@ from ..gig import (backup, checklist, convert, cues, disks, ffmpeg, profiles, rb
 from ..gig.checklist import DONE, NEXT, WAITING
 from .base import Screen, APP
 from .gig_set import SetPicker, short
+from .gig_steps import StepPages
+
+# The steps' names in the row across the top: short, so six fit a small window
+SHORT = {"stick": "Stick", "set": "Playlists", "tracks": "Tracks", "main": "Write",
+         "ready": "Ready", "backup": "Backup"}
+WATCH_MS = 1500                 # how often Gig prep looks for a stick plugged in
 
 TARGETS = [(convert.MP3, "MP3 320 kbps (smaller)"), (convert.AIFF, "AIFF 16-bit (lossless)")]
 TONES = {DONE: "good", NEXT: "text", WAITING: "faint"}
@@ -23,11 +30,11 @@ MARK = {verify.FAIL: "✗", verify.WARN: "!", verify.PASS: "✓"}
 
 
 # The ways to make the main stick: (key, choice, what it means). The first two
-# follow the players chosen in step 2, so they're said when drawn (_route_text).
+# follow the players chosen in step 3, so they're said when drawn (_route_text).
 ROUTES = [("sortero", "Sortero writes it", ""),
           ("app", "", ""),
           ("skip", "No main stick",
-           "Only the folders stick (step 5). Pioneer and Denon players browse it by "
+           "Only the folders stick (step 6). Pioneer and Denon players browse it by "
            "folder, without playlists, cue points or beat grids. Good for a laptop "
            "running Serato or other DJ software too.")]
 
@@ -164,7 +171,9 @@ class GigScreen(Screen):
     title = "Gig prep"
     summary = ("Get a USB stick that plays on any Pioneer or Denon player, and check it "
                "before you leave.")
-    details = ("Five steps, one at a time. Choose your set; Sortero checks every track "
+    details = ("Six steps, one at a time. Plug in your stick, and Sortero finds it, checks "
+               "the players can read it and formats it if they can't. Choose your set; "
+               "Sortero checks every track "
                "against what Pioneer's and Denon's own manuals say the players read, and "
                "makes a gig-safe copy of any that won't play everywhere, in a folder next "
                "to your collection. Your originals are never changed.\n\n"
@@ -176,26 +185,21 @@ class GigScreen(Screen):
     def build(self):
         self.bar.pack_forget()          # each step carries its own button
         self.notice = ui.WrapLabel(self, style="Warn.TLabel", text="")
-        # Scrolls in a small window: otherwise the open step squeezes the
-        # findings and pushes the later steps out of sight.
-        self.scroll = ui.ScrollFrame(self, stretch=True)
-        self.scroll.pack(fill="both", expand=True)
-        self.steps_frame = self.scroll.body
-        self.cards = {}
-        for key in checklist.KEYS:
-            card = ui.StepCard(self.steps_frame, on_open=lambda k=key: self.open(k))
-            card.pack(fill="x", pady=(0, 6))
-            self.cards[key] = card
+        # The row of steps stays put; only the page under it changes
+        self.steps_view = StepPages(self, [(k, SHORT[k]) for k in checklist.KEYS],
+                                    self.open)
+        self.steps_view.pack(fill="both", expand=True)
+        self.cards = self.steps_view.pages
 
-        # 1. Your set
+        self._build_stick_step(self.cards["stick"].body)
+
+        # Your set
         set_card = self.cards["set"]
         self.set_tools = tk.Frame(set_card.tools)
         ui.paint(self.set_tools, bg="card")
+        self.set_tools.pack(side="right")
         self.picker = SetPicker(set_card.body, self, self.set_tools)
         self.picker.pack(fill="both", expand=True)
-        self.change = {k: self.cards[k].tool("Change" if k == "set" else "Show",
-                                             lambda k=k: self.open(k))
-                       for k in checklist.KEYS}
 
         self._build_tracks(self.cards["tracks"].body)
         self._build_stick(self.cards["main"].body, "main")
@@ -211,8 +215,33 @@ class GigScreen(Screen):
         self.unreadable = []            # playlists that couldn't be read at the last check
         self.notice_text = ""
         self.loaded_root = None
+        self.found_sticks = {}          # mount -> disks.Volume, for every stick plugged in
+        self.stick_errors = {}          # "main" / "backup" -> why it couldn't be read
+        self._mounts_seen = None
+        self._classifying = False
+        self.after(WATCH_MS, self._watch_sticks)
 
     # ------------------------------------------------------------ step bodies
+    def _build_stick_step(self, body):
+        """Step 1: the stick. Found as it's plugged in, used once you say so (that's
+        when macOS asks whether Sortero may read it), looked at, and formatted if
+        the players can't read it. Each of those is a line with a mark, so it's
+        clear what's done and what Sortero is doing now."""
+        w = self.stick_w = {}
+        w["lines"] = tk.Frame(body)
+        ui.paint(w["lines"], bg="card")
+        w["lines"].pack(fill="x")
+        w["found"] = _links(body)           # the sticks plugged in, each with Use
+        w["progress"] = ttk.Progressbar(body, mode="indeterminate", length=260)
+        w["what"] = _label(body)            # what's on it
+        w["plan"] = _label(body, tone="text")   # what writing will do to it
+        w["acts"] = _links(body)
+        w["format"] = _button(w["acts"], "Format it as FAT32…", self.format_stick)
+        w["eject"] = _button(w["acts"], "Eject it", lambda: self.eject_stick("main"))
+        w["other"] = _link(w["acts"], "Choose another…", lambda: self.pick_stick("main"))
+        w["again"] = _link(w["acts"], "Look again", lambda: self.look_at_stick("main"))
+        w["anyway"] = _link(w["acts"], "Format it anyway…", self.format_stick)
+
     def _build_tracks(self, body):
         line = _links(body)
         line.pack(fill="x")
@@ -249,6 +278,232 @@ class GigScreen(Screen):
                                           ("why", "Why", 360)], height=3, selectmode="none")
         self.track_box = f
 
+    # ------------------------------------------------------------ step 1: the stick
+    def _keep(self):
+        """Drives never to treat as a stick: the music's, and Sortero's own files'."""
+        root = self.app.root_dir.get()
+        keep = [root, paths.data_dir()]
+        if root:
+            try:
+                keep.append(convert.library_dir(root, settings.get("gig_library")))
+            except convert.LibraryError:
+                pass
+        return keep
+
+    def _candidates(self):
+        """The sticks plugged in now, for step 1: not the drive with the music on it,
+        nor the backup stick once it's been chosen."""
+        keep, backup_stick = self._keep(), self.sticks.get("backup")
+        return [m for m, v in self.found_sticks.items()
+                if v.is_stick and m != backup_stick and not disks.ejectable(m, keep)]
+
+    def _watch_sticks(self):
+        """Every second or so, while Gig prep is showing: has a stick come or gone?"""
+        try:
+            if not self.winfo_exists():
+                return
+        except tk.TclError:
+            return
+        if self.winfo_ismapped() and not self._classifying:
+            mounts = disks.mounted()
+            if mounts != self._mounts_seen:
+                self._mounts_seen = mounts
+                self._classify(mounts)
+        self.after(WATCH_MS, self._watch_sticks)
+
+    def _classify(self, mounts):
+        """Ask what each new volume is (diskutil and friends) away from the window."""
+        new = [m for m in mounts if m not in self.found_sticks]
+        box = {}
+        self._classifying = True
+
+        def work():
+            box["vols"] = {m: disks.volume(m) for m in new}
+
+        def poll():
+            if t.is_alive():
+                self.after(100, poll)
+                return
+            self._classifying = False
+            found = {m: v for m, v in self.found_sticks.items() if m in mounts}
+            found.update(box.get("vols", {}))
+            self.found_sticks = found
+            self._sticks_changed()
+
+        t = threading.Thread(target=work, daemon=True)
+        t.start()
+        self.after(100, poll)
+
+    def _sticks_changed(self):
+        """A stick came or went. The one in use coming back is looked at again; one
+        used before (by name) is taken up by itself; others wait for Use."""
+        path = self.sticks.get("main")
+        there = bool(path and os.path.isdir(path))
+        if path and not there:
+            self.stick_states.pop("main", None)
+        if not there:
+            last = settings.get("gig_last_stick")
+            again = [m for m in self._candidates()
+                     if last and os.path.basename(os.path.normpath(m)) == last]
+            if again:
+                self.use_stick(again[0])
+                return
+        elif "main" not in self.stick_states and "main" not in self.stick_errors:
+            self.look_at_stick("main")
+            return
+        self.refresh()
+
+    def use_stick(self, mount):
+        """Step 1's stick is this one: read it now (macOS asks the first time)."""
+        self.sticks["main"] = mount
+        self.stick_errors.pop("main", None)
+        settings.set("gig_last_stick", os.path.basename(os.path.normpath(mount)))
+        self.open_key = "stick"
+        self.look_at_stick("main")
+
+    def _stick_name(self, path):
+        return os.path.basename(os.path.normpath(path)) or path
+
+    def _vol_words(self, mount):
+        """'USB, 32 GB' for a stick plugged in, as far as the system says."""
+        v = self.found_sticks.get(mount)
+        if not v:
+            return ""
+        parts = [v.bus] if v.bus else []
+        if v.size:
+            parts.append(human_size(v.size))
+        return ", ".join(parts)
+
+    def _stick_status(self):
+        """(ok, the step's line): what checklist.steps says about step 1."""
+        path = self.sticks.get("main")
+        state, error = self.stick_states.get("main"), self.stick_errors.get("main")
+        if not path:
+            n = len(self._candidates())
+            if n:
+                return False, (f"Found {ui.plural(n, 'stick')}. Choose the one you're "
+                               "playing from.")
+            return False, "Plug in the USB stick you're playing from."
+        name = self._stick_name(path)
+        if not os.path.isdir(path):
+            return False, f"“{name}” was unplugged. Plug it back in and Sortero carries on."
+        if error:
+            return False, f"Sortero can't read “{name}” yet."
+        if not state:
+            return False, f"Looking at “{name}”…"
+        if state.needs_format:
+            return False, f"“{name}” needs formatting before the players can read it."
+        free = f", {human_size(state.free)} free" if state.total else ""
+        return True, f"“{name}”: {state.check.summary}{free}."
+
+    def _draw_stick_step(self):
+        from ..gig import formatting
+        w = self.stick_w
+        path = self.sticks.get("main")
+        state, error = self.stick_states.get("main"), self.stick_errors.get("main")
+        there = bool(path and os.path.isdir(path))
+        name = self._stick_name(path) if path else ""
+        lines = []                          # (mark, tone, text)
+        offer = [m for m in self._candidates() if m != path]
+        if not path:
+            if offer:
+                lines.append(("→", "text", f"Found {ui.plural(len(offer), 'stick')}. "
+                              "Choose the one you're playing from. Sortero only reads it "
+                              "for now; nothing is written until step 4."))
+            else:
+                lines.append(("○", "muted", "Plug in your USB stick. Sortero notices it "
+                              "by itself, in a second or two."))
+        elif not there:
+            lines.append(("!", "warn", f"“{name}” was unplugged. Plug it back in and "
+                          "Sortero carries on where it was."))
+        else:
+            words = self._vol_words(path)
+            lines.append(("✓", "good", f"“{name}” is plugged in"
+                          + (f" ({words})." if words else ".")))
+            if error:
+                lines.append(("✗", "warn", error))
+            elif not state:
+                lines.append(("…", "text", "Reading what's on it. If macOS asks whether "
+                              "Sortero may use files on a removable volume, click Allow."))
+            else:
+                lines.append(("✓", "good", "Sortero can read it."))
+                chk = state.check
+                if state.needs_format:
+                    lines.append(("✗", "warn", f"The players can't read it: {chk.summary}. "
+                                  "Formatting it as FAT32 fixes that, and erases everything "
+                                  "on it."))
+                elif chk.level == verify.WARN:
+                    lines.append(("!", "warn", f"The players may not read it: {chk.summary}."))
+                else:
+                    lines.append(("✓", "good", f"The players can read it: {chk.summary}."))
+        for child in w["lines"].winfo_children():
+            child.destroy()
+        for mark, tone, text in lines:
+            row = _links(w["lines"])
+            row.pack(fill="x", pady=(0, 4))
+            m = tk.Label(row, text=mark, font=ui.STRONG, width=2, anchor="nw")
+            ui.paint(m, bg="card", fg=tone if tone != "text" else "link")
+            m.pack(side="left", anchor="n")
+            _label(row, text, tone="text" if tone == "good" else tone).pack(
+                side="left", fill="x", expand=True)
+
+        for child in w["found"].winfo_children():
+            child.destroy()
+        for part in (w["found"], w["progress"], w["what"], w["plan"], w["acts"]):
+            part.pack_forget()
+        if offer and (not path or not there or error):
+            for m in offer:
+                words = self._vol_words(m)
+                _button(w["found"], f"Use “{self._stick_name(m)}”"
+                        + (f" ({words})" if words else ""),
+                        lambda m=m: self.use_stick(m)).pack(side="left", padx=(0, ui.GAP))
+            w["found"].pack(fill="x", pady=(ui.GAP, 0))
+        looking = there and not state and not error
+        if looking:
+            w["progress"].pack(anchor="w", pady=(ui.GAP, 0))
+            w["progress"].start(12)
+        else:
+            w["progress"].stop()
+        if state and there:
+            w["what"].configure(text=" ".join(state.lines()))
+            w["what"].pack(fill="x", pady=(ui.SECTION, 0))
+            if not state.needs_format:
+                w["plan"].configure(text=state.main_plan(profiles.reads_engine(self.profile)))
+                w["plan"].pack(fill="x", pady=(4, 0))
+        can_format = bool(formatting.available())
+        shown = []
+        if there and state and state.needs_format and can_format:
+            shown.append(w["format"])
+        if there:
+            shown.append(w["eject"])
+        w["other"].configure(text="Choose another…" if path else "Choose it yourself…")
+        shown.append(w["other"])
+        if there:
+            shown.append(w["again"])
+        if there and state and not state.needs_format and can_format:
+            shown.append(w["anyway"])
+        for b in (w["format"], w["eject"], w["other"], w["again"], w["anyway"]):
+            b.pack_forget()
+        for b in shown:
+            b.pack(side="left", padx=(0, ui.SECTION if isinstance(b, tk.Label) else ui.GAP))
+        w["acts"].pack(side="bottom", fill="x", pady=(ui.SECTION, 0))
+
+    def _stick_button(self):
+        """Step 1's own button: what to do next there."""
+        path = self.sticks.get("main")
+        state = self.stick_states.get("main")
+        there = bool(path and os.path.isdir(path))
+        if there and state and not state.needs_format:
+            return "Next: choose the playlists", lambda: self.open("set")
+        if there and state and state.needs_format:
+            return "Format it as FAT32…", self.format_stick
+        if there and self.stick_errors.get("main"):
+            return "Look again", lambda: self.look_at_stick("main")
+        offer = [m for m in self._candidates() if m != path]
+        if len(offer) == 1 and (not there):
+            return f"Use “{self._stick_name(offer[0])}”", lambda: self.use_stick(offer[0])
+        return None, None
+
     def _build_stick_panel(self, body, which):
         """Which stick, what's on it, and what writing will do to it: before anything's
         written, so a stick that needs formatting or holds someone else's library
@@ -274,11 +529,13 @@ class GigScreen(Screen):
 
     def _build_stick(self, body, which):
         self.stick_panel = getattr(self, "stick_panel", {})
-        self.stick_panel[which] = self._build_stick_panel(body, which)
+        if which == "backup":           # the main stick is step 1's
+            self.stick_panel[which] = self._build_stick_panel(body, which)
         top = _links(body)
         top.pack(fill="x")
         widgets = {"top": top}
         if which == "main":
+            self.main_stick_line = _label(body, tone="text")
             self.xml_label = _label(top)
             self.xml_label.pack(side="left", fill="x", expand=True)
             self.copy_link = _button(top, "Copy the file's location", self._copy_xml)
@@ -453,7 +710,7 @@ class GigScreen(Screen):
         self.options.pack(fill="x", pady=(4, 0), after=self.for_label.master)
 
     def change_players(self):
-        """From the main stick step: the players are chosen in step 2, so open it there."""
+        """From the main stick step: the players are chosen in step 3, so open it there."""
         self.open("tracks")
         self._show_options()
 
@@ -493,7 +750,7 @@ class GigScreen(Screen):
         return "the rekordbox libraries Pioneer players read"
 
     def _sortero_why(self):
-        """What "Sortero writes it" writes, and for which players (chosen in step 2)."""
+        """What "Sortero writes it" writes, and for which players (chosen in step 3)."""
         engine = profiles.reads_engine(self.profile)
         why = (f"{'rekordbox and Engine DJ libraries' if engine else 'rekordbox libraries'}"
                f", for {profiles.where(self.profile)}. No other app needed.")
@@ -533,17 +790,24 @@ class GigScreen(Screen):
 
     # ------------------------------------------------------------ drawing
     def open(self, key):
+        self._sync()
         steps = {s.key: s for s in checklist.steps(self.state)}
         if steps[key].status == WAITING:
             return
         self.open_key = key
         self.refresh()
 
-    def refresh(self):
+    def _sync(self):
+        """What the checklist needs to know from the window, as it is now."""
         st = self.state
         st.playlists, st.track_count = self.picker.names(), self.picker.track_count()
         st.apps = self._apps()
         st.direct = self._writes() and self._route() == "sortero"
+        st.stick_ok, st.stick_text = self._stick_status()
+
+    def refresh(self):
+        st = self.state
+        self._sync()
         if st.skip_main:
             self.route_var.set("skip")
         elif self.route_var.get() != "skip":       # "skip" is only a choice until it's made
@@ -558,6 +822,7 @@ class GigScreen(Screen):
             main_action = self.write_main
         else:
             main_action = self.check_main if st.xml_path or st.earlier else self.make_xml
+        stick_button, stick_command = self._stick_button()
         actions = {"tracks": self.make_copies if st.items else self.check_tracks,
                    "main": main_action,
                    "backup": self.write_backup}
@@ -565,6 +830,8 @@ class GigScreen(Screen):
             card, is_open = self.cards[s.key], s.key == self.open_key
             text = s.text if s.status != WAITING else ""
             button, command, enabled = s.button, actions.get(s.key), True
+            if s.key == "stick":
+                button, command = stick_button, stick_command
             if s.key == "set":
                 button, command = "Next: check the tracks", self.start_tracks
                 enabled = bool(self.picker.chosen)
@@ -573,6 +840,10 @@ class GigScreen(Screen):
             chk = st.main if s.key == "main" else st.backup_check if s.key == "backup" else None
             if is_open and chk and s.key in self.reports and not chk.ready:
                 text = chk.verdict
+            if s.key == "set" and s.status == DONE:
+                # the list on the page names them; the line just counts them
+                text = (f"{ui.plural(len(st.playlists), 'playlist')} · "
+                        f"{ui.plural(st.track_count, 'track')}")
             if s.key == "set" and (st.items is not None or st.earlier):
                 button, command = "Done", self._advance
             if s.key == "ready" and s.status == DONE:
@@ -582,36 +853,23 @@ class GigScreen(Screen):
                     command = self.eject_sticks
             if (s.key == "main" and s.status == NEXT and not st.main
                     and self.route_var.get() == "skip"):
-                text = "The folders stick in step 5 will be the only one."
+                text = "The folders stick in step 6 will be the only one."
                 button, command = "Use only the folders stick", self.skip_main
-            card.update(f"{checklist.MARKS[s.status]}   {i}   {s.title}", text,
+            card.update(s.title, text,
                         tone=TONES[s.status],
                         text_tone="warn" if text.startswith("Not ready yet") else "muted",
                         button=button, command=command, open=is_open, enabled=enabled)
-            link = self.change[s.key]
-            if is_open or s.status == WAITING or s.key == "ready":
-                link.pack_forget()
-            else:
-                link.pack(side="right")
-        if self.open_key == "set":
-            self.set_tools.pack(side="right")
-        else:
-            self.set_tools.pack_forget()
+        self.steps_view.row.draw({s.key: s.status for s in all_steps}, checklist.MARKS,
+                                 self.open_key)
+        self._draw_stick_step()
         self._draw_tracks()
         self._draw_stick("main")
         self._draw_stick("backup")
         self._draw_ready(by_key["ready"])
-        # Only a step with a list or findings to show takes the spare room; the
-        # others stay their own height, so their buttons sit right under them.
-        for key, card in self.cards.items():
-            grows = key == self.open_key and self._grows(key)
-            card.pack_configure(fill="both" if grows else "x", expand=grows)
-        if self.open_key != getattr(self, "_seen_key", None):
-            self._seen_key = self.open_key
-            self._show_open()
+        self.steps_view.show(self.open_key)
         if self.notice_text:
             self.notice.configure(text=self.notice_text)
-            self.notice.pack(fill="x", pady=(0, ui.GAP), before=self.scroll)
+            self.notice.pack(fill="x", pady=(0, ui.GAP), before=self.steps_view)
         else:
             self.notice.pack_forget()
         n = checklist.KEYS.index(self.open_key) + 1
@@ -624,18 +882,7 @@ class GigScreen(Screen):
         self._maybe_auto_check()
 
     def _show_open(self):
-        """Bring the open step into view once it's laid out (in a small window)."""
-        self.after_idle(lambda: self.scroll.see(self.cards[self.open_key]))
-
-    def _grows(self, key):
-        if key == "set":
-            return True
-        if key == "tracks":
-            return bool(self.track_box.winfo_manager())
-        if key == "main" and self.how.winfo_manager():
-            return True
-        w = getattr(self, f"{key}_w", None)
-        return bool(w and w["findings"].winfo_manager())
+        """The open step's page is always in view: nothing to scroll to."""
 
     def _draw_tracks(self):
         st = self.state
@@ -703,7 +950,8 @@ class GigScreen(Screen):
             p["acts"].pack(fill="x", pady=(ui.GAP, 0))
 
     def _draw_stick(self, which):
-        self._draw_stick_panel(which)
+        if which == "backup":
+            self._draw_stick_panel(which)
         st, w = self.state, getattr(self, f"{which}_w")
         report = self.reports.get(which)
         skipped = which == "main" and st.skip_main
@@ -720,6 +968,10 @@ class GigScreen(Screen):
                 text=checklist.cue_summary(st.xml_cues, st.xml_tracks)    # once checked
                 or checklist.cue_sources(os.path.basename(src) if src else None,
                                          mixxx.find_db() is not None))
+            stick = self.sticks.get("main")
+            self.main_stick_line.configure(
+                text=(f"The stick: “{self._stick_name(stick)}”, from step 1." if stick else
+                      "The stick: plug it in at step 1."))
             self._fill_how()
             has_how = app_route and (have_xml or st.earlier)
             show_how = has_how and (self.how_open or not report)
@@ -741,7 +993,7 @@ class GigScreen(Screen):
                 if key != "sortero" or self._writes():
                     row.pack(fill="x", pady=(4, 0))
             order += [(self.route_box, not (st.main and st.main.ready)),
-                      (self.stick_panel["main"]["row"], st.direct and not choosing_skip),
+                      (self.main_stick_line, not choosing_skip),
                       (w["top"], bool(self.xml_label.cget("text") or has_how)
                        and not choosing_skip),
                       (self.again_row, st.direct and bool(st.main) and not choosing_skip),
@@ -867,6 +1119,8 @@ class GigScreen(Screen):
         chk = self.state.main if role == "main" else self.state.backup_check
         path = report.stick if report else (os.path.join("/Volumes", chk.name)
                                             if paths.IS_MAC and chk else None)
+        if not (path and os.path.ismount(path)):
+            path = self.sticks.get(role)            # chosen, not checked yet
         return path if path and os.path.ismount(path) else None
 
     def _ready_mounts(self):
@@ -973,7 +1227,7 @@ class GigScreen(Screen):
             return
         if not self.picker.chosen:
             if then:
-                messagebox.showinfo(APP, "Choose tonight's playlists in step 1 first.")
+                messagebox.showinfo(APP, "Choose tonight's playlists in step 2 first.")
                 self.open("set")
             return
         try:
@@ -1050,7 +1304,7 @@ class GigScreen(Screen):
             return
         if not st.items:
             messagebox.showinfo(APP, "Tonight's playlists have no tracks Sortero can use. "
-                                     "Check them in step 1.")
+                                     "Check them in step 2.")
             return
         if convert.counts(st.items)[convert.CONVERT]:
             # A track waiting for its copy has nothing to play yet, and would be
@@ -1125,10 +1379,20 @@ class GigScreen(Screen):
         gig_cues.open_for(self.app, changed)
 
     def _choose_stick(self, which):
-        """The stick chosen for this step, if it's still plugged in, else ask."""
+        """The stick chosen for this step, if it's still plugged in, else ask. The
+        main stick is step 1's: without it, step 1 opens to find it."""
         path = self.sticks.get(which)
         if path and os.path.isdir(path):
             return path
+        if which == "main":
+            self.open_key = "stick"
+            self.refresh()
+            return None
+        if which == "backup" and self.state.skip_main:
+            path = self.sticks.get("main")      # tonight's only stick is step 1's
+            if path and os.path.isdir(path):
+                self.sticks["backup"] = path
+                return path
         return self._ask_stick(which)
 
     def _ask_stick(self, which):
@@ -1136,8 +1400,12 @@ class GigScreen(Screen):
         path = filedialog.askdirectory(title=f"Choose the {which} stick", initialdir=start,
                                        mustexist=True)
         if path:
+            path = disks.mount_point(path)      # any folder on it means the stick
             self.sticks[which] = path
             self.stick_states.pop(which, None)
+            self.stick_errors.pop(which, None)
+            if which == "main":
+                settings.set("gig_last_stick", self._stick_name(path))
         return path
 
     def pick_stick(self, which):
@@ -1151,6 +1419,7 @@ class GigScreen(Screen):
             self.refresh()
             return
         self.stick_states.pop(which, None)
+        self.stick_errors.pop(which, None)
         self.refresh()
         profile, box = self.profile, {}
 
@@ -1158,16 +1427,27 @@ class GigScreen(Screen):
         # or get in the way of, a scan or a write
         def work():
             try:
+                os.listdir(path)            # macOS asks for access here, the first time
                 box["state"] = stickstate.read(path, profile)
+            except PermissionError:
+                box["error"] = ("Sortero isn't allowed to read it. In System Settings → "
+                                "Privacy & Security → Files and Folders, turn on "
+                                "Removable Volumes for Sortero, then Look again."
+                                if paths.IS_MAC else
+                                "Sortero isn't allowed to read it. Check the stick's "
+                                "permissions, then Look again.")
             except Exception as e:          # pulled out part way, say
-                box["error"] = e
+                box["error"] = f"Sortero couldn't read it ({e}). Look again."
 
         def poll():
             if t.is_alive():
                 self.after(100, poll)
                 return
-            if self.sticks.get(which) == path and "state" in box:
-                self.stick_states[which] = box["state"]
+            if self.sticks.get(which) == path:
+                if "state" in box:
+                    self.stick_states[which] = box["state"]
+                elif os.path.isdir(path):
+                    self.stick_errors[which] = box.get("error", "")
             self.refresh()
 
         t = threading.Thread(target=work, daemon=True)
@@ -1225,7 +1505,7 @@ class GigScreen(Screen):
             return
         if not st.items:
             messagebox.showinfo(APP, "Tonight's playlists have no tracks Sortero can use. "
-                                     "Check them in step 1.")
+                                     "Check them in step 2.")
             return
         if convert.counts(st.items)[convert.CONVERT]:
             # After a restart the copies are usually made already: this finds and
@@ -1331,7 +1611,7 @@ class GigScreen(Screen):
                 "missing tracks" + (f", {empty} of them empty" if empty else "") + ":")
         return messagebox.askyesno(
             APP, head + "\n\n" + "\n".join(lines) + "\n\nSortero can't use those tracks. "
-                 "Step 2 says why for each: usually the playlist points at a file that "
+                 "Step 3 says why for each: usually the playlist points at a file that "
                  "isn't there any more, as an old playlist from another computer or "
                  "drive does.\n\nWrite the stick anyway, without them?",
             icon="warning", default="no")
@@ -1393,7 +1673,7 @@ class GigScreen(Screen):
         items = self.state.items
         if not root or not items:
             if self.state.earlier:
-                messagebox.showinfo(APP, "Check the tracks again first (step 2): the "
+                messagebox.showinfo(APP, "Check the tracks again first (step 3): the "
                                          "backup is written from the checked tracks.")
             return
         sets, missing = backup.sets_from(items, self.state.sets or [])
@@ -1454,8 +1734,14 @@ class GigScreen(Screen):
             pass
 
         def done(label, output):
+            # It comes back under its new name: step 1 takes it up when it does
+            self.sticks.pop("main", None)
+            self.stick_states.pop("main", None)
+            settings.set("gig_last_stick", label)
+            self._mounts_seen = None
             self.notice_text = (f"Formatted as FAT32 on one MBR partition, named {label}. "
-                                "Now put the set on it, then check it.")
+                                "Sortero picks it up again as soon as it's back.")
+            self.open_key = "stick"
             self.refresh()
 
         format_stick.open_for(self.app, keep, done)

@@ -107,6 +107,31 @@ class OnTheScreen(TempDir):
         self.app.update()
         self.assertEqual(str(self.s.genre_btn.cget("state")), "normal")
         self.assertEqual(self.s.genre_var.get(), "House")
+        self.assertIn("Checked as House, where 112–135 BPM is usual.",
+                      self.s.listen.cget("text"))
+
+    def test_the_list_and_the_box_show_the_tag_not_sortero_s_name_for_it(self):
+        for f in self.s.fixes:
+            f.rec.genre, f.genre = "Dub Techno", "Techno (Hypnotic)"
+        self.s._show()
+        rows = self.s.tv.get_children()
+        self.assertEqual(self.s.tv.set(rows[0], "genre"), "Dub Techno")
+        self.s.tv.selection_set(rows[0])
+        self.app.update()
+        self.assertEqual(self.s.genre_var.get(), "Dub Techno")
+
+    def test_setting_a_genre_sortero_files_elsewhere_says_so(self):
+        c = self.recs[2]
+        self.s.tv.selection_set(self.s.tv.get_children()[2])
+        self.app.update()
+        self.s.genre_var.set("Dub Techno")
+        again = self.fix(c, "Techno (Hypnotic)")
+        with mock.patch.object(tidy, "regenre", return_value=(set(), [again], 0)), \
+                mock.patch("sortero.screens.tidy.messagebox.askyesno", return_value=True):
+            self.s.set_genre()
+            self.wait()
+        self.assertIn("Dub Techno counts as Techno (Hypnotic) here, so it's checked "
+                      "against 115–160 BPM", self.s.result.cget("text"))
 
     def test_tracks_fine_for_their_new_genre_leave_and_the_rest_are_rechecked(self):
         a, b, c = self.recs
@@ -139,3 +164,26 @@ class OnTheScreen(TempDir):
             self.wait()
         self.assertIs(self.s.fixes[0], before)
         self.assertIn("1 file couldn't be written", self.s.result.cget("text"))
+
+
+class WhatTheListSays(TempDir):
+    def fix(self, genre_tag, category):
+        r = rec(self.path("c"), self.path("c/a.mp3"), genre_tag, "110")
+        return bpmfix.Fix(r, category, 140.0)
+
+    def test_the_column_shows_the_tag_as_written(self):
+        self.assertEqual(tidy.genre_shown(self.fix("Dub Techno", "Techno (Hypnotic)")),
+                         "Dub Techno")
+
+    def test_with_no_tag_it_says_the_genre_came_from_the_folder(self):
+        self.assertEqual(tidy.genre_shown(self.fix(None, "Techno (Hypnotic)")),
+                         "Techno (Hypnotic) (from its folder)")
+        self.assertEqual(tidy.genre_shown(self.fix("  ", "Unsorted")), "no genre")
+
+    def test_it_says_what_a_genre_is_checked_as(self):
+        self.assertEqual(tidy.checked_as(self.fix("Dub Techno", "Techno (Hypnotic)")),
+                         "Dub Techno is checked as Techno (Hypnotic), where 115–160 BPM "
+                         "is usual.")
+        self.assertEqual(tidy.checked_as(self.fix("Techno (Hypnotic)", "Techno (Hypnotic)")),
+                         "Checked as Techno (Hypnotic), where 115–160 BPM is usual.")
+        self.assertIn("from its folder", tidy.checked_as(self.fix(None, "House")))

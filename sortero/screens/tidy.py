@@ -624,7 +624,7 @@ class FixBpmScreen(ToolScreen):
             f = self.fixes[i] if i < len(self.fixes) else None
         self.genre_btn.configure(state="normal" if self._selected_fixes() else "disabled")
         if f is not None and len(sel) == 1:
-            self.genre_var.set(f.genre)
+            self.genre_var.set(genre_tag(f.rec))
         if f is self.current:
             return
         self.current = f
@@ -641,7 +641,8 @@ class FixBpmScreen(ToolScreen):
         if f is None:
             return
         old, new = self._values(f)
-        head = f"{os.path.basename(f.rec.path)}: {old:g} now, {new:g} suggested"
+        head = (f"{os.path.basename(f.rec.path)}: {old:g} now, {new:g} suggested. "
+                + checked_as(f)[:-1])
         if bpm is None:
             self.listen.configure(text=f"{head}. Tap along to the kick (Tap, or T) to check.")
             return
@@ -656,7 +657,7 @@ class FixBpmScreen(ToolScreen):
         for f in self.fixes:
             m = f.mixxx
             self.tv.insert("", "end", values=(
-                os.path.basename(f.rec.path), f.genre, bpmfix.RATIO_NAMES[f.ratio],
+                os.path.basename(f.rec.path), genre_shown(f), bpmfix.RATIO_NAMES[f.ratio],
                 self._change(*f.tag[:2]) if f.tag else "",
                 self._change(f"{m['old_bpm']:.2f}", f"{m['new_bpm']:.2f}") if m else ""))
         self._buttons()
@@ -762,6 +763,10 @@ class FixBpmScreen(ToolScreen):
                             f"clear-cut at {genre}'s tempos")
             if failed:
                 bits.append(f"{ui.plural(len(failed), 'file')} couldn't be written")
+            for cat in sorted({f.genre for f in refound if f.genre != genre}):
+                lo, hi = bpmfix.RANGES.get(cat, ("?", "?"))
+                bits.append(f"{genre} counts as {cat} here, so it's checked against "
+                            f"{lo}–{hi} BPM")
             self.result.configure(text=". ".join(bits) + ".")
 
         self.app.task.run(work, done, "Setting genre")
@@ -862,6 +867,32 @@ class FixBpmScreen(ToolScreen):
             self.app.changed()
 
         self.app.task.run(work, done, "Fixing BPMs")
+
+
+def genre_tag(rec):
+    """The genre as the file's tag has it, or ''."""
+    return (rec.genre or "").strip()
+
+
+def genre_shown(f):
+    """What the Genre column says: the tag as written, so setting a genre
+    always shows; with no tag, the genre read from its folder, saying so."""
+    tag = genre_tag(f.rec)
+    if tag:
+        return tag
+    return f"{f.genre} (from its folder)" if f.genre != organize.UNSORTED else "no genre"
+
+
+def checked_as(f):
+    """Which tempos a fix was judged against, and why, in a sentence."""
+    lo, hi = bpmfix.RANGES.get(f.genre, (None, None))
+    tag = genre_tag(f.rec)
+    usual = f"{lo}–{hi} BPM is usual" if lo else "its usual tempos"
+    if not tag:
+        return f"No genre tag: checked as {f.genre} from its folder, where {usual}."
+    if tag.casefold() == f.genre.casefold():
+        return f"Checked as {f.genre}, where {usual}."
+    return f"{tag} is checked as {f.genre}, where {usual}."
 
 
 def genre_choices():

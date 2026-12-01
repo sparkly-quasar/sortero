@@ -3,7 +3,9 @@ import collections, os
 import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
-from .. import ui, organize, dupes, fixtags, settings, bpmfix, mixxx, tempo, shrink
+from .. import (ui, organize, dupes, fixtags, settings, bpmfix, genres, mixxx, tempo,
+               shrink)
+from ..tagio import Track
 from ..transport import Transport
 from ..common import (human_size, name_order_note, ARTIST_TITLE, NAME_ORDERS,
                       NAME_ORDER_LABELS)
@@ -454,6 +456,10 @@ class FixBpmScreen(ToolScreen):
                "and only suggests a fix when the audio clearly supports a whole multiple "
                "of the current value (x2, x3/2, x4/3). Genres without a typical tempo, "
                "like downtempo and breaks, are left alone.\n\n"
+               "The genre decides which tempos count as usual, so a wrong genre gives a "
+               "wrong verdict. Select tracks, pick their genre in the Genre box and click "
+               "Set: Sortero writes it to their tags and checks them again. Tracks that "
+               "are fine for their new genre leave the list.\n\n"
                "Mixxx keeps its own BPM and beatgrid and ignores the tag once it has "
                "analysed a track, so Sortero can correct those too while Mixxx is closed. "
                "It backs up Mixxx's library first and locks each corrected BPM so a "
@@ -504,6 +510,19 @@ class FixBpmScreen(ToolScreen):
         self.current = None
         # Track names make these lines long: wrap them to the window's width.
         self.bind("<Configure>", self._wrap, add="+")
+
+        # A wrong genre means the wrong tempo range, and so a wrong verdict:
+        # set it here, and the tracks are checked again against their new one.
+        left = self.bar.left
+        ttk.Label(left, text="Genre").pack(side="left")
+        self.genre_var = tk.StringVar()
+        self.genre_box = ttk.Combobox(left, textvariable=self.genre_var, width=20,
+                                      values=genre_choices())
+        self.genre_box.pack(side="left", padx=(ui.GAP, 0))
+        self.genre_box.bind("<Return>", lambda e: self.set_genre())
+        self.genre_btn = ttk.Button(left, text="Set", command=self.set_genre,
+                                    state="disabled")
+        self.genre_btn.pack(side="left", padx=(ui.GAP, 0))
 
         # The main button fixes the selected track; More switches it to all of them.
         self.fix_all = False
@@ -591,12 +610,21 @@ class FixBpmScreen(ToolScreen):
             return bpmfix._num(f.tag[0]), bpmfix._num(f.tag[1])
         return f.mixxx["old_bpm"], f.mixxx["new_bpm"]
 
+    def _selected_fixes(self):
+        if not self.fixes:
+            return []
+        rows = sorted(self.tv.index(i) for i in self.tv.selection())
+        return [self.fixes[i] for i in rows if i < len(self.fixes)]
+
     def _select(self):
         sel = self.tv.selection()
         f = None
         if sel and self.fixes:
             i = self.tv.index(sel[0])
             f = self.fixes[i] if i < len(self.fixes) else None
+        self.genre_btn.configure(state="normal" if self._selected_fixes() else "disabled")
+        if f is not None and len(sel) == 1:
+            self.genre_var.set(f.genre)
         if f is self.current:
             return
         self.current = f
@@ -623,6 +651,7 @@ class FixBpmScreen(ToolScreen):
     def _show(self):
         self.current = None
         self.player.clear()
+        self.genre_btn.configure(state="disabled")
         self.tv.delete(*self.tv.get_children())
         for f in self.fixes:
             m = f.mixxx
@@ -693,6 +722,64 @@ class FixBpmScreen(ToolScreen):
             self._show()
 
         self.app.task.run(work, done, "Listening")
+
+    def set_genre(self):
+        """Write a genre to the selected tracks, then check them again against
+        the tempo range of their new genre."""
+        chosen = self._selected_fixes()
+        genre = self.genre_var.get().strip()
+        if not chosen:
+            messagebox.showinfo(APP, "Select one or more rows in the list first.")
+            return
+        if not genre:
+            messagebox.showinfo(APP, "Pick or type a genre first.")
+            return
+        if not messagebox.askyesno(
+                APP, f"Set the genre of {ui.plural(len(chosen), 'track')} to '{genre}' and "
+                     "check their BPMs again?\n\nYou can undo the genre from History."):
+            return
+        root, use = self.app.root_dir.get(), self.use_mixxx.get()
+        recs = [f.rec for f in chosen]
+
+        def work(progress, log):
+            return regenre(root, recs, genre, use, log)
+
+        def done(res):
+            failed, refound, unclear = res
+            written = [f for f in chosen if f.rec.path not in failed]
+            self._replace(written, refound)
+            self.app.screens["history"].refresh()
+            self.app.refresh_banner()
+            fine = len(written) - len(refound) - unclear
+            bits = [f"Set {ui.plural(len(written), 'track')} to {genre}"]
+            if refound:
+                bits.append(f"{ui.plural(len(refound), 'track')} still to fix")
+            if fine:
+                bits.append(f"{fine} {'has' if fine == 1 else 'have'} a usual BPM for "
+                            f"{genre} and left the list")
+            if unclear:
+                bits.append(f"{unclear} left the list because the audio wasn't "
+                            f"clear-cut at {genre}'s tempos")
+            if failed:
+                bits.append(f"{ui.plural(len(failed), 'file')} couldn't be written")
+            self.result.configure(text=". ".join(bits) + ".")
+
+        self.app.task.run(work, done, "Setting genre")
+
+    def _replace(self, old, new):
+        """Put the fixes found again where the old ones were in the list."""
+        by_path = {f.rec.path: f for f in new}
+        gone = {id(f) for f in old}
+        out = []
+        for f in self.fixes:
+            if id(f) in gone:
+                again = by_path.pop(f.rec.path, None)
+                if again is not None:
+                    out.append(again)
+            else:
+                out.append(f)
+        self.fixes = out
+        self._show()
 
     def leave_out(self):
         sel = self.tv.selection()
@@ -775,6 +862,29 @@ class FixBpmScreen(ToolScreen):
             self.app.changed()
 
         self.app.task.run(work, done, "Fixing BPMs")
+
+
+def genre_choices():
+    """The genres offered when setting one: Sortero's names, the fine ones too."""
+    return sorted(organize.CANONICAL | set(bpmfix.RANGES))
+
+
+def regenre(root, recs, genre, use_mixxx=True, log=print):
+    """Write `genre` to each track's tag and check its BPM again against that
+    genre's range. Returns (paths that couldn't be written, the fixes found
+    again, how many were left alone as unclear)."""
+    _, _, _ = genres.apply_genres(root, [(r, genre) for r in recs], log=log)
+    failed, done = set(), []
+    for r in recs:
+        t = Track(r.path)
+        got = t.get("genre") if t.ok else None
+        if got != genre:
+            failed.add(r.path)
+            continue
+        r.genre = got           # the record everything else reads, kept true
+        done.append(r)
+    fixes, stats = bpmfix.plan(done, use_mixxx=use_mixxx, log=log) if done else ([], {})
+    return failed, fixes, stats.get("unclear", 0)
 
 
 # ------------------------------------------------------------ duplicates

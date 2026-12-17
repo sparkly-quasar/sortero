@@ -214,14 +214,19 @@ def _scale(x, ratio):
     return x if x is None or x < 0 else x * ratio
 
 
-def relink(db, moves, bitrate=320):
+def relink(db, moves, bitrate=320, comment=None):
     """Point Mixxx's tracks at files that replaced their originals, keeping cues,
     loops, beat grid and playlists. All or nothing.
 
-    moves: [(old_path, new_path, new_samplerate)]. Cue positions and the grid's
-    first beat are counted in samples, so a new sample rate rescales them. A
-    track with a beat map (not a plain grid) can't be rescaled, and is left
-    pointing at its original. Returns (changes for the journal, notes).
+    moves: [(old_path, new_path, new_samplerate)], or with a fourth item, that
+    file's bitrate in kbps (else `bitrate`). Cue positions and the grid's first
+    beat are counted in samples, so a new sample rate rescales them. A track
+    with a beat map (not a plain grid) can't be rescaled, and is left pointing
+    at its original. new_path may be old_path itself: a file replaced in place.
+
+    comment, if given, rewrites each track's comment: old text in, new text out.
+    The old comment is kept in the change, so unrelink puts it back.
+    Returns (changes for the journal, notes).
     """
     if running():
         raise MixxxOpen("Quit Mixxx first. It keeps its library in memory and would "
@@ -230,7 +235,9 @@ def relink(db, moves, bitrate=320):
     con = sqlite3.connect(db)
     try:
         with con:
-            for old, new, rate in moves:
+            for move in moves:
+                old, new, rate = move[:3]
+                new_br = move[3] if len(move) > 3 and move[3] else bitrate
                 row = con.execute(
                     "SELECT tl.id, tl.filesize, l.id, l.samplerate, l.bitrate, l.bpm, "
                     "l.beats_version, l.beats FROM track_locations tl "
@@ -239,8 +246,8 @@ def relink(db, moves, bitrate=320):
                 if not row:
                     continue
                 loc_id, size, tid, sr, br, bpm, ver, beats = row
-                if con.execute("SELECT 1 FROM track_locations WHERE location = ?",
-                               (new,)).fetchone():
+                if con.execute("SELECT 1 FROM track_locations WHERE location = ? "
+                               "AND id != ?", (new, loc_id)).fetchone():
                     notes.append(f"{os.path.basename(new)}: Mixxx already has the MP3 as "
                                  "a separate track, so the original's cues stay with it.")
                     continue
@@ -262,15 +269,22 @@ def relink(db, moves, bitrate=320):
                             (new, os.path.basename(new), os.path.dirname(new), new_size,
                              loc_id))
                 con.execute("UPDATE library SET samplerate = ?, bitrate = ?, beats = ? "
-                            "WHERE id = ?", (rate or sr, bitrate, new_beats, tid))
+                            "WHERE id = ?", (rate or sr, new_br, new_beats, tid))
                 for cid, pos, length in cues:
                     con.execute("UPDATE cues SET position = ?, length = ? WHERE id = ?",
                                 (_scale(pos, ratio), _scale(length, ratio), cid))
-                changes.append({
-                    "loc": loc_id, "track": tid,
-                    "old": {"location": old, "filesize": size, "samplerate": sr,
-                            "bitrate": br, "beats": bytes(beats).hex() if beats else None,
-                            "cues": [list(c) for c in cues]}})
+                was = {"location": old, "filesize": size, "samplerate": sr,
+                       "bitrate": br, "beats": bytes(beats).hex() if beats else None,
+                       "cues": [list(c) for c in cues]}
+                if comment is not None:
+                    (text,) = con.execute("SELECT comment FROM library WHERE id = ?",
+                                          (tid,)).fetchone()
+                    new_text = comment(text)
+                    if new_text != text:
+                        con.execute("UPDATE library SET comment = ? WHERE id = ?",
+                                    (new_text, tid))
+                        was["comment"] = text
+                changes.append({"loc": loc_id, "track": tid, "old": was})
     finally:
         con.close()
     return changes, notes
@@ -297,5 +311,8 @@ def unrelink(db, change):
             for cid, pos, length in old["cues"]:
                 con.execute("UPDATE cues SET position = ?, length = ? WHERE id = ?",
                             (pos, length, cid))
+            if "comment" in old:
+                con.execute("UPDATE library SET comment = ? WHERE id = ?",
+                            (old["comment"], change["track"]))
     finally:
         con.close()

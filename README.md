@@ -172,6 +172,15 @@ Any of these work:
 > optional; it improves audio quality and writes no tags Sortero needs. For the
 > loudness part alone, [MP3Gain](https://alternativeto.net/software/mp3gain/) or
 > your DJ software's auto-gain is a free substitute.
+>
+> Already analysed and cued a track, then found it needs Platinum Notes? Note
+> `needs Platinum Notes` in its comment and use **Tidy up → Platinum Notes for
+> library tracks**. It copies the tracks to a queue next to your collection,
+> checks what Platinum Notes writes (one real MP3 per track, no lower bitrate,
+> the same length to within a second), and only then swaps each result in at the
+> original's path. Mixxx keeps its cues, loops, grid, playlists and crates,
+> tags Platinum Notes dropped are copied back, and any track whose length moved
+> enough to affect its grid is listed for a check. One History entry undoes it.
 
 Staging a track out of a set or vibe folder does **not** cost you that
 curation. Before anything moves, Sortero writes the folder out as a playlist

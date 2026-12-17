@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from . import (library, organize, journal, playlists, paths, settings, updates, wizard,
-               session, updater, review, flatten, processed, importer, ui, licence,
+               session, updater, review, flatten, processed, pnqueue, importer, ui, licence,
                supporter, tagcache, common, store)
 from .screens.base import APP, RESCAN, changes
 from .screens.todo import TodoScreen
@@ -153,6 +153,8 @@ class Sortero(tk.Tk):
         filem.add_command(label="Re-read Every File's Tags", command=self.reread_all)
         filem.add_separator()
         filem.add_command(label="Sort the Processed Folder…", command=self.open_processed)
+        filem.add_command(label="Platinum Notes for Library Tracks…",
+                          command=self.open_platinum_notes)
         filem.add_command(label="Place a Folder's Tracks by Hand…", command=self.review_folder)
         filem.add_separator()
         filem.add_command(label="Open App Data Folder",
@@ -471,6 +473,12 @@ class Sortero(tk.Tk):
         processed.ProcessedDialog(
             self, self, on_close=lambda changed: self.changed(repair=True)
             if changed else self.refresh_todo())
+
+    def open_platinum_notes(self):
+        """Run Platinum Notes over tracks already filed, keeping them in Mixxx."""
+        if self.require_root():
+            pnqueue.PlatinumNotesDialog(
+                self, self, on_close=lambda changed: self.changed() if changed else None)
 
     def open_flatten(self):
         if self.require_root():

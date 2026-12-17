@@ -800,7 +800,7 @@ Settings.
 ## What's new in v0.35.6
 
 Compared with v0.18.0, v0.35.6 adds what's below. Since then, up to the
-current version, **v0.41.6**, Sortero has gained a new
+current version, **v0.42.0**, Sortero has gained a new
 [Set designer](#set-designer) screen that suggests what fits after each track
 in a set, from key, BPM, energy and your own playlists, says why, and puts a
 set in the order that flows best. Gig prep's main stick now carries an Engine
@@ -825,7 +825,8 @@ with the playlists in tabs for each app they come from. Set designer's new Arc
 tab draws the set as it plays, coloured by key with its energy as a line, and
 a track moves by dragging its block. An optional Booth look in Settings makes
 Sortero dark like a mixer, with keys in their wheel colours and energy as a
-level meter.
+level meter. Tracks already cued in Mixxx can go through Platinum Notes from
+Tidy up, and come back at the same path with their cues and grids.
 
 **Gig prep**, a new screen: one checklist from your playlists to a USB stick you
 can trust at the venue.

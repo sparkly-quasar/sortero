@@ -70,6 +70,10 @@ class TidyUpScreen(Screen):
                  "Check…", app.repair_playlists),
                 ("Shrink lossless tracks to MP3", self._shrink_text(), "Open",
                  lambda: app.screens["shrink"].open_for(None, came_from="tidy")),
+                ("Platinum Notes for library tracks",
+                 "Run Platinum Notes over tracks already filed (their comment says "
+                 "\"needs Platinum Notes\") and put the results back in place, keeping "
+                 "Mixxx's cues and grids.", "Open…", app.open_platinum_notes),
                 ("Reorganise the whole collection",
                  "Move every track into one genre-folder layout, keeping your current "
                  "folders as playlists.", "Open", lambda: app.show("reorganise"))):
